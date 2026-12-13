@@ -6,6 +6,7 @@ idf_component_register(
         esp_raii
         protocol
         espnow
+        app_update
         esp_hw_support
         esp_netif
         nvs_flash

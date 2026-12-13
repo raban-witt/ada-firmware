@@ -14,6 +14,7 @@
 #include <esp_log.h>
 #include <esp_netif.h>
 #include <esp_now.h>
+#include <esp_ota_ops.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
@@ -144,6 +145,29 @@ void ApplicationTask(void *) {
     ProcessReceivedPacket(packet);
   }
 }
+
+void ConfirmFirmware() {
+  const auto *partition{esp_ota_get_running_partition()};
+
+  esp_ota_img_states_t state{};
+
+  const auto result{esp_ota_get_state_partition(partition, &state)};
+
+  if (result == ESP_ERR_NOT_FOUND) {
+    return;
+  }
+
+  ESP_ERROR_CHECK(result);
+
+  if (state != ESP_OTA_IMG_PENDING_VERIFY) {
+    return;
+  }
+
+  ESP_ERROR_CHECK(esp_ota_mark_app_valid_cancel_rollback());
+
+  ESP_LOGI(kTag, "Firmware confirmed");
+}
+
 } // namespace
 
 extern "C" void app_main() {
@@ -167,4 +191,6 @@ extern "C" void app_main() {
   }
 
   ESP_ERROR_CHECK(esp_now_register_recv_cb(HandleReceivedPacket));
+
+  ConfirmFirmware();
 }
