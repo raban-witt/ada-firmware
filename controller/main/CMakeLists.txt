@@ -1,0 +1,12 @@
+idf_component_register(
+    SRCS
+        "src/main.cpp"
+    PRIV_REQUIRES
+        esp_raii
+        espnow
+        protocol
+        esp_netif
+        nvs_flash
+        freertos
+        log
+)

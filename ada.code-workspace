@@ -1,0 +1,22 @@
+{
+  "folders": [
+    {
+      "path": "controller"
+    },
+    {
+      "path": "receiver"
+    },
+    {
+      "path": "components"
+    }
+  ],
+  "settings": {
+    "C_Cpp.intelliSenseEngine": "disabled",
+    "cmake.configureOnOpen": false,
+    "cmake.configureOnEdit": false,
+    "clangd.arguments": [
+      "--background-index",
+      "--query-driver=**"
+    ]
+  }
+}

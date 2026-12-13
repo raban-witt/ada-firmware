@@ -1,0 +1,16 @@
+[wokwi]
+version = 1
+
+[[mcu]]
+part = "esp_sender"
+firmware = "controller/build/flasher_args.json"
+elf = "controller/build/controller.elf"
+rfc2217ServerPort = 4000
+
+[[mcu]]
+part = "esp_lamp"
+firmware = "receiver/build/flasher_args.json"
+elf = "receiver/build/receiver.elf"
+rfc2217ServerPort = 4001
+
+

@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "author": "ESP-NOW RGBW Simulation",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-s3-devkitc-1",
+      "id": "esp_sender",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "board-esp32-s3-devkitc-1",
+      "id": "esp_lamp",
+      "top": 0,
+      "left": 320,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_r",
+      "top": -80,
+      "left": 560,
+      "attrs": { "color": "red", "label": "R" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_g",
+      "top": -10,
+      "left": 560,
+      "attrs": { "color": "green", "label": "G" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_b",
+      "top": 60,
+      "left": 560,
+      "attrs": { "color": "blue", "label": "B" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_w",
+      "top": 130,
+      "left": 560,
+      "attrs": { "color": "white", "label": "W" }
+    }
+  ],
+  "connections": [
+    ["esp_lamp:4", "led_r:A", "red", ["h0"]],
+    ["led_r:C", "esp_lamp:GND.1", "black", ["h0"]],
+
+    ["esp_lamp:5", "led_g:A", "green", ["h0"]],
+    ["led_g:C", "esp_lamp:GND.1", "black", ["h0"]],
+
+    ["esp_lamp:6", "led_b:A", "blue", ["h0"]],
+    ["led_b:C", "esp_lamp:GND.1", "black", ["h0"]],
+
+    ["esp_lamp:7", "led_w:A", "white", ["h0"]],
+    ["led_w:C", "esp_lamp:GND.1", "black", ["h0"]],
+    ["esp_sender:TX", "$serialMonitor:RX", "", []],
+    ["esp_sender:RX", "$serialMonitor:TX", "", []]
+  ],
+  "serialMonitor": {
+    "display": "terminal",
+    "newline": "lf"
+  }
+}
