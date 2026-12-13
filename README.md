@@ -1,32 +1,130 @@
-# ADA – zwei ESP-IDF-Projekte
+# ADA
 
-Vorgesehene Umgebung: ESP-IDF 6.1.1, ESP32-S3 für beide Projekte. Kein CMakeLists.txt im Repository-Root erforderlich.
+ESP-NOW-basiertes, verteiltes Steuerungssystem mit einem zentralen Controller und mehreren Receivern zur Steuerung unterschiedlicher Geräte.
 
-## Build
+## Entwicklungsumgebung
 
-In einem ESP-IDF-Terminal mit aktivierter Toolchain aus dem Repository-Root:
+- ESP-IDF 6.1.1, C++, FreeRTOS
+- ESP32-S3 N16R8 (16 MiB Flash, 8 MiB PSRAM)
+- VS Code, clangd, Wokwi
+- ESP32-C3 als zukünftige Zielplattform
+
+## Projektstruktur
+
+```text
+ada/
+├── components/
+│   ├── esp_raii/    # FreeRTOS-Ressourcen
+│   ├── espnow/      # ESP-NOW-Kommunikation
+│   ├── groups/      # Persistente Gruppenmitgliedschaften
+│   └── protocol/    # Binäres Kommunikationsprotokoll
+├── controller/
+└── receiver/
+```
+
+Controller und Receiver sind eigenständige ESP-IDF-Projekte mit gemeinsamen Komponenten und getrennten Build- und SDK-Konfigurationen.
+
+## Build & Flash
+
+Aus dem Repository-Root im ESP-IDF-Terminal:
 
 ```sh
 idf.py -C receiver build
 idf.py -C controller build
+
+idf.py -C receiver -p PORT flash monitor
+idf.py -C controller -p PORT flash monitor
 ```
 
-Die Projekte erzeugen getrennte Build-Verzeichnisse. Der Controller ist nur ein Gerüst; der Receiver enthält weiterhin den ursprünglichen Blinky auf GPIO4. Keine ESP-NOW-Kommunikation implementiert.
+Nur die Anwendung aktualisieren, ohne die Partitionstabelle zu überschreiben:
 
-Das bisherige receiver/sdkconfig ist erhalten. Die neuen sdkconfig.defaults enthalten nur Target und Flashgröße (2 MB, wie im Original). Bitte mit `idf.py -C receiver save-defconfig` die tatsächlich benötigten Konfigurationsabweichungen sichern und prüfen, bevor sdkconfig gelöscht wird. Die Defaults werden beim Erzeugen einer neuen sdkconfig angewendet. MINIMAL_BUILD ist optional; bei fehlenden benötigten Komponenten die Abhängigkeiten ergänzen oder die Option entfernen.
+```sh
+idf.py -C receiver -p PORT app-flash monitor
+```
 
-## VS Code
+Konfigurationsänderungen mit `idf.py -C <project> save-defconfig` in den jeweiligen `sdkconfig.defaults` sichern.
 
-`ada.code-workspace` öffnen. ESP-IDF-Version und ESP-Clang lokal über die ESP-IDF-Erweiterung auswählen; in den mitgelieferten Einstellungen gibt es keine maschinenspezifischen Pfade. Falls die Erweiterung beim Konfigurieren für ESP-Clang wieder ein globales `--compile-commands-dir=...` einträgt, dieses Argument entfernen. `.clangd` wählt pro Dateipfad die Build-Datenbank aus. Gemeinsame Dateien werden in der Receiver-Konfiguration analysiert; bei abweichenden Konfigurationen im jeweils anderen Build erneut prüfen. Beide Projekte zuerst bauen oder reconfigure ausführen. Für Wokwi den Repository-Root ggf. in einem separaten VS-Code-Fenster öffnen.
+## Architektur
 
-## Wokwi
+- ESP-NOW im Station-Modus auf Kanal 1
+- Maximale Paketgröße: 250 Bytes
+- Task-basierte Paketverarbeitung mit typsicheren FreeRTOS-Queues
+- Sendesynchronisation über Task-Notifications
+- Controller: ApplicationTask und SendTask
+- Receiver: ApplicationTask mit vorgelagerter Gruppenfilterung
+- Kommunikation derzeit unverschlüsselt
 
-Beide Firmware-Builds zuerst ausführen. Wokwi für VS Code ab Version 5.0 mit Unterstützung mehrerer Boards erforderlich. Die Part-IDs aus diagram.json stimmen mit den beiden MCU-Einträgen überein. Kein Test der Simulation oder ESP-NOW-Kommunikation durchgeführt.
+## Protokoll
+
+Binärer Header mit drei Bytes:
+
+| Byte | Bits 7–4         | Bits 3–0    |
+| ---- | ---------------- | ----------- |
+| 0    | Packet-ID        | Packet-Type |
+| 1    | Group-ID (8 Bit) |             |
+| 2    | Device-Type      | Subtype     |
+
+Pakettypen: `GET`, `SET`, `FADE`, `RESPONSE`.
+
+Derzeit sind GET PING und die entsprechende RESPONSE implementiert.
 
 ## Gruppenverwaltung
 
-Aktive und gespeicherte, erst nach Neustart aktive Mitgliedschaften werden getrennt gehalten. Join/Leave/Clear arbeiten auf der zuletzt erfolgreich gespeicherten Konfiguration. ForEach/accepts bleiben auf der aktiven Konfiguration. Änderungen müssen vom Aufrufer serialisiert werden. Vor dem Aufruf von GroupMembershipManager::Init() muss die Anwendung die NVS-Partition mit nvs_flash_init() initialisieren. Der Blinky verwendet den Manager noch nicht. NVS-Namespace und Blobformat wurden bewusst beibehalten; eine spätere stabile byteweise Serialisierung würde eine Migrationsentscheidung erfordern.
+`groups::Membership` verwaltet die Gruppen 1–255 in einem 32-Byte-Array. Group-ID 0 kennzeichnet Pakete ohne Gruppenbeschränkung.
+
+Die Mitgliedschaften werden im NVS (`receiver/groups`) gespeichert, beim Start geladen und anschließend ausschließlich gelesen. Nicht relevante Pakete werden bereits im Empfangs-Callback verworfen.
+
+Eine Konfigurationsschnittstelle ist noch nicht implementiert.
+
+## Partitionierung & OTA
+
+Der Receiver verwendet eine an WLED orientierte, 4-MiB-kompatible Partitionstabelle:
+
+| Partition |   Größe |
+| --------- | ------: |
+| `nvs`     |  20 KiB |
+| `otadata` |   8 KiB |
+| `app0`    | 1,5 MiB |
+| `app1`    | 1,5 MiB |
+| `spiffs`  | 960 KiB |
+
+Das Firmware-Größenlimit berücksichtigt die geplante Unterstützung von ESP32-C3-basierten Athom-WLED-RGBW-Lampen.
+
+OTA-fähige Partitionierung ist vorhanden. OTA, Recovery und Rollback sind noch nicht implementiert.
+
+## VS Code & Wokwi
+
+`ada.code-workspace` öffnen und ESP-IDF sowie ESP-Clang lokal konfigurieren. `.clangd` ordnet die Build-Datenbanken den jeweiligen Projekten zu.
+
+Für Wokwi zunächst beide Projekte bauen. `diagram.json` und `wokwi.toml` konfigurieren die gemeinsame Simulation. Eine Wokwi-Version mit Multi-MCU-Unterstützung ist erforderlich.
+
+## Entwicklungsstand
+
+- [x] ESP-NOW-Kommunikation
+- [x] GET PING / RESPONSE
+- [x] Persistente Gruppenmitgliedschaften
+- [x] Gruppenfilterung
+- [x] OTA-fähige Receiver-Partitionierung
+- [ ] OTA, Recovery und Rollback
+- [ ] Gerätetypen und Hardwaretreiber
+- [ ] OutputTask, GPTimer und Fades
+- [ ] SET, FADE, GET STATE / CONFIG / INFO
+- [ ] Serielle Controller-Schnittstelle
+- [ ] Geräteverwaltung und Konfiguration
+- [ ] Timeouts, Retries und Request-Matching
+- [ ] Kommunikationssicherheit
+- [ ] ESP32-C3 und Athom-WLED-Migration
 
 ## Prüfstatus
 
-Statische Prüfung und Host-Test der Gruppenlogik mit simuliertem Storage; kein echter ESP-IDF-Build, Flashen, VS-Code- oder Wokwi-Lauf in der Prüfumgebung möglich.
+Stand: 13. Dezember 2026.
+
+Auf zwei physischen ESP32-S3 erfolgreich getestet:
+
+- Broadcast-PING und Unicast-RESPONSE
+- NVS-Speicherung und Laden von Gruppenmitgliedschaften
+- Persistenz nach App-Flash und Stromunterbrechung
+- Gruppenfilterung einschließlich Group-ID 0 und 255
+- Start mit benutzerdefinierter Partitionstabelle
+
+OTA-, Mehrgeräte-, Last- und Langzeittests stehen aus.
