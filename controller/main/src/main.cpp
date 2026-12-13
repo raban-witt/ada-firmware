@@ -3,7 +3,6 @@
 #include "protocol.hpp"
 #include "queue.hpp"
 
-#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
@@ -20,7 +19,6 @@
 
 namespace {
 constexpr char kTag[]{"Controller"};
-constexpr std::array<std::uint8_t, 7> kTestGroups{0, 1, 5, 7, 42, 254, 255};
 
 TaskHandle_t send_task{nullptr};
 
@@ -114,7 +112,7 @@ void ProcessReceivedPacket(const espnow::ReceivedPacket &packet) {
            static_cast<unsigned>(response->response_code));
 }
 
-/* void ApplicationTask(void *) {
+void ApplicationTask(void *) {
   vTaskDelay(pdMS_TO_TICKS(500));
 
   Event event{};
@@ -137,60 +135,6 @@ void ProcessReceivedPacket(const espnow::ReceivedPacket &packet) {
 
   [[maybe_unused]] const bool sent{tx_queue.Send(packet)};
   assert(sent);
-
-  while (true) {
-    if (!event_queue.Receive(event)) {
-      continue;
-    }
-
-    switch (event.type) {
-    case EventType::RECEIVED_PACKET:
-      ProcessReceivedPacket(event.packet);
-      break;
-    }
-  }
-} */
-
-void ApplicationTask(void *) {
-  vTaskDelay(pdMS_TO_TICKS(2000));
-
-  Event event{};
-  std::uint8_t packet_id{0};
-
-  for (const auto group_id : kTestGroups) {
-    const protocol::HeaderDescriptor header{
-        .packet_id = packet_id,
-        .packet_type = protocol::PacketType::GET,
-        .group_id = group_id,
-    };
-
-    espnow::OutgoingPacket packet{
-        .destination = espnow::kBroadcastMac,
-        .size = protocol::kHeaderLength + 1,
-    };
-
-    protocol::EncodeHeader(
-        header, std::span{packet.data}.first<protocol::kHeaderLength>());
-
-    packet.data[protocol::kHeaderLength] =
-        protocol::EncodeGetHeader(protocol::GetType::PING);
-
-    ESP_LOGI(kTag, "Sending PING (ID: %u, group: %u)",
-             static_cast<unsigned>(packet_id), static_cast<unsigned>(group_id));
-
-    [[maybe_unused]] const bool sent{tx_queue.Send(packet)};
-    assert(sent);
-
-    vTaskDelay(pdMS_TO_TICKS(1000));
-
-    while (event_queue.Receive(event, 0)) {
-      ProcessReceivedPacket(event.packet);
-    }
-
-    ++packet_id;
-  }
-
-  ESP_LOGI(kTag, "Group filter test sequence completed");
 
   while (true) {
     if (!event_queue.Receive(event)) {
