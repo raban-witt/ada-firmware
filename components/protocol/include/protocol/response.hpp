@@ -1,6 +1,10 @@
 #pragma once
 
-#include "header.hpp"
+#include "protocol/header.hpp"
+#include "protocol/serialization.hpp"
+
+#include <cassert>
+#include <cstdint>
 #include <optional>
 #include <utility>
 
@@ -24,27 +28,20 @@ struct ResponseHeaderDescriptor {
 
 using ResponseHeader = std::uint8_t;
 
-/*
-
-header[0] = ((descriptor.packet_id << 4) & 0b1111'0000) |
-              (std::to_underlying(descriptor.packet_type) & 0b0000'1111);
-*/
-
 [[nodiscard]] constexpr ResponseHeader
 EncodeResponseHeader(const ResponseHeaderDescriptor &descriptor) noexcept {
   assert(descriptor.request_type < PacketType::COUNT);
   assert(descriptor.request_type != PacketType::RESPONSE);
   assert(descriptor.response_code < ResponseCode::COUNT);
-  return static_cast<ResponseHeader>(
-      ((std::to_underlying(descriptor.request_type) << 4) & 0b1111'0000) |
-      (std::to_underlying(descriptor.response_code) & 0b0000'1111));
+  return PackNibbles(std::to_underlying(descriptor.request_type),
+                     std::to_underlying(descriptor.response_code));
 }
 
 [[nodiscard]] constexpr std::optional<ResponseHeaderDescriptor>
 DecodeResponseHeader(ResponseHeader header) noexcept {
   const ResponseHeaderDescriptor descriptor{
-      .request_type = static_cast<PacketType>(header >> 4),
-      .response_code = static_cast<ResponseCode>(header & 0b0000'1111),
+      .request_type = static_cast<PacketType>(HighNibble(header)),
+      .response_code = static_cast<ResponseCode>(LowNibble(header)),
   };
 
   if (descriptor.request_type >= PacketType::COUNT ||

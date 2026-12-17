@@ -1,13 +1,23 @@
 CompileFlags:
   Remove: [-f*, -m*]
   BuiltinHeaders: QueryDriver
+
 ---
 If:
   PathMatch: controller/.*
 CompileFlags:
   CompilationDatabase: controller/build
+
 ---
 If:
   PathMatch: (receiver|components)/.*
 CompileFlags:
   CompilationDatabase: receiver/build
+
+---
+If:
+  PathMatch: components/protocol/.*
+CompileFlags:
+  Add:
+    - -I../../components/protocol/include
+    - -I../../components/light/include

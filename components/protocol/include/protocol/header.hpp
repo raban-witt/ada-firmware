@@ -1,7 +1,10 @@
 #pragma once
 
+#include "protocol/serialization.hpp"
+
 #include <array>
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -13,9 +16,10 @@ inline constexpr std::uint8_t kNoGroup{0};
 inline constexpr std::uint8_t kBroadcastMac[6]{
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
 };
-inline constexpr std::uint8_t kMaxPacketID{15};
 
-enum class PacketType : uint8_t {
+using PacketId = std::uint16_t;
+
+enum class PacketType : std::uint8_t {
   GET = 0,
   SET = 1,
   FADE = 2,
@@ -23,34 +27,37 @@ enum class PacketType : uint8_t {
   COUNT,
 };
 
+enum class DeviceType : std::uint8_t {
+  GENERIC = 0,
+  LIGHT = 1,
+  COUNT,
+};
+
 static_assert(std::to_underlying(PacketType::COUNT) <= 16);
+static_assert(std::to_underlying(DeviceType::COUNT) <= 16);
 
 struct HeaderDescriptor {
-  std::uint8_t packet_id{};
+  PacketId packet_id{};
   PacketType packet_type{};
   std::uint8_t group_id{};
-  std::uint8_t device_type{};
-  std::uint8_t subtype{};
+  DeviceType device_type{};
 
   constexpr bool operator==(const HeaderDescriptor &) const = default;
 };
 
-constexpr int kHeaderLength{3};
+inline constexpr std::size_t kHeaderLength{4};
 using Header = std::array<std::uint8_t, kHeaderLength>;
 
 constexpr void
 EncodeHeader(const HeaderDescriptor &descriptor,
              std::span<std::uint8_t, kHeaderLength> header) noexcept {
   assert(descriptor.packet_type < PacketType::COUNT);
-  assert(descriptor.packet_id <= kMaxPacketID);
-  assert(descriptor.device_type < 16);
-  assert(descriptor.subtype < 16);
+  assert(descriptor.device_type < DeviceType::COUNT);
 
-  header[0] = ((descriptor.packet_id << 4) & 0b1111'0000) |
-              (std::to_underlying(descriptor.packet_type) & 0b0000'1111);
-  header[1] = descriptor.group_id;
-  header[2] = ((descriptor.device_type << 4) & 0b1111'0000) |
-              (descriptor.subtype & 0b0000'1111);
+  WriteUint16LE(header, 0, descriptor.packet_id);
+  header[2] = descriptor.group_id;
+  header[3] = PackNibbles(std::to_underlying(descriptor.packet_type),
+                          std::to_underlying(descriptor.device_type));
 }
 
 [[nodiscard]] constexpr Header
@@ -62,39 +69,39 @@ EncodeHeader(const HeaderDescriptor &descriptor) noexcept {
 
 [[nodiscard]] constexpr std::uint8_t
 ExtractGroupId(std::span<const std::uint8_t, kHeaderLength> header) noexcept {
-  return header[1];
+  return header[2];
 }
 
 [[nodiscard]] constexpr std::optional<HeaderDescriptor>
 DecodeHeader(std::span<const std::uint8_t, kHeaderLength> header) noexcept {
-  const auto packet_type{static_cast<PacketType>(header[0] & 0b0000'1111)};
+  const auto packet_type{static_cast<PacketType>(HighNibble(header[3]))};
+  const auto device_type{static_cast<DeviceType>(LowNibble(header[3]))};
 
-  if (packet_type >= PacketType::COUNT) {
+  if (packet_type >= PacketType::COUNT || device_type >= DeviceType::COUNT) {
     return std::nullopt;
   }
 
   return HeaderDescriptor{
-      .packet_id = static_cast<std::uint8_t>(header[0] >> 4),
+      .packet_id = ReadUint16LE(header, 0),
       .packet_type = packet_type,
       .group_id = ExtractGroupId(header),
-      .device_type = static_cast<std::uint8_t>(header[2] >> 4),
-      .subtype = static_cast<std::uint8_t>(header[2] & 0b0000'1111),
+      .device_type = device_type,
   };
 }
 
 static_assert([] {
   constexpr HeaderDescriptor descriptor{
-      .packet_id = 15,
+      .packet_id = 0xABCD,
       .packet_type = PacketType::FADE,
       .group_id = 255,
-      .device_type = 15,
-      .subtype = 15,
+      .device_type = DeviceType::LIGHT,
   };
-
-  constexpr auto header = EncodeHeader(descriptor);
-
-  return header == Header{0xF2, 0xFF, 0xFF} &&
+  constexpr auto header{EncodeHeader(descriptor)};
+  return header == Header{0xCD, 0xAB, 0xFF, 0x21} &&
          DecodeHeader(header) == descriptor;
 }());
+
+static_assert(!DecodeHeader(Header{0x00, 0x00, 0x00, 0xF0}));
+static_assert(!DecodeHeader(Header{0x00, 0x00, 0x00, 0x0F}));
 
 } // namespace protocol
