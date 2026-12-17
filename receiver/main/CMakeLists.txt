@@ -4,9 +4,10 @@ idf_component_register(
     PRIV_REQUIRES
         groups
         esp_raii
+        maintenance
+        ota
         protocol
         espnow
-        app_update
         esp_hw_support
         esp_netif
         nvs_flash

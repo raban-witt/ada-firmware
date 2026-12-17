@@ -1,5 +1,7 @@
 #include "espnow.hpp"
 #include "groups.hpp"
+#include "maintenance.hpp"
+#include "ota.hpp"
 #include "protocol.hpp"
 #include "queue.hpp"
 
@@ -8,13 +10,13 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <span>
 
 #include <esp_err.h>
 #include <esp_log.h>
 #include <esp_netif.h>
 #include <esp_now.h>
-#include <esp_ota_ops.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
@@ -22,6 +24,15 @@
 
 namespace {
 constexpr char kTag[]{"Receiver"};
+
+constexpr auto kPowerCycleWindow{pdMS_TO_TICKS(3000)};
+
+enum class MaintenanceReason {
+  PowerCycle,
+  StorageFailure,
+};
+
+constexpr char kMaintenancePassword[]{"REPLACE_WITH_PASSWORD"};
 
 groups::Membership membership;
 
@@ -146,34 +157,9 @@ void ApplicationTask(void *) {
   }
 }
 
-void ConfirmFirmware() {
-  const auto *partition{esp_ota_get_running_partition()};
+void StartNormalOperation() {
+  ESP_LOGI(kTag, "Starting normal operation");
 
-  esp_ota_img_states_t state{};
-
-  const auto result{esp_ota_get_state_partition(partition, &state)};
-
-  if (result == ESP_ERR_NOT_FOUND) {
-    return;
-  }
-
-  ESP_ERROR_CHECK(result);
-
-  if (state != ESP_OTA_IMG_PENDING_VERIFY) {
-    return;
-  }
-
-  ESP_ERROR_CHECK(esp_ota_mark_app_valid_cancel_rollback());
-
-  ESP_LOGI(kTag, "Firmware confirmed");
-}
-
-} // namespace
-
-extern "C" void app_main() {
-  ESP_LOGI(kTag, "Application starting");
-
-  ESP_ERROR_CHECK(nvs_flash_init());
   ESP_ERROR_CHECK(membership.Load());
 
   ESP_ERROR_CHECK(esp_netif_init());
@@ -192,5 +178,70 @@ extern "C" void app_main() {
 
   ESP_ERROR_CHECK(esp_now_register_recv_cb(HandleReceivedPacket));
 
-  ConfirmFirmware();
+  ESP_ERROR_CHECK(ota::ConfirmFirmware());
+}
+
+void StartMaintenance(MaintenanceReason reason) {
+  ESP_LOGI(kTag, "Starting maintenance mode");
+
+  if (const auto result{maintenance::Start(kMaintenancePassword)};
+      result != ESP_OK) {
+    ESP_LOGE(kTag, "Maintenance startup failed: %s", esp_err_to_name(result));
+    return;
+  }
+
+  if (reason == MaintenanceReason::StorageFailure) {
+    ESP_LOGW(kTag, "Skipping firmware confirmation");
+    return;
+  }
+
+  if (const auto result{ota::ConfirmFirmware()}; result != ESP_OK) {
+    ESP_LOGE(kTag, "Firmware confirmation failed: %s", esp_err_to_name(result));
+  }
+}
+
+std::optional<MaintenanceReason> DetermineMaintenanceReason() {
+  if (const auto result{nvs_flash_init()}; result != ESP_OK) {
+    ESP_LOGE(kTag, "NVS initialization failed: %s", esp_err_to_name(result));
+
+    return MaintenanceReason::StorageFailure;
+  }
+
+  const auto result{maintenance::RegisterPowerCycle()};
+
+  if (!result) {
+    ESP_LOGE(kTag, "Power cycle registration failed: %s",
+             esp_err_to_name(result.error()));
+
+    return MaintenanceReason::StorageFailure;
+  }
+
+  if (*result) {
+    return MaintenanceReason::PowerCycle;
+  }
+
+  return std::nullopt;
+}
+
+} // namespace
+
+extern "C" void app_main() {
+  auto start_tick{xTaskGetTickCount()};
+
+  ESP_LOGI(kTag, "Application starting");
+
+  if (const auto reason{DetermineMaintenanceReason()}) {
+    StartMaintenance(*reason);
+    return;
+  }
+
+  StartNormalOperation();
+
+  xTaskDelayUntil(&start_tick, kPowerCycleWindow);
+
+  if (const auto result{maintenance::ResetPowerCycleCount()};
+      result != ESP_OK) {
+    ESP_LOGE(kTag, "Failed to reset power cycle count: %s",
+             esp_err_to_name(result));
+  }
 }
