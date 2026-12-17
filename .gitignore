@@ -76,3 +76,10 @@ Desktop.ini
 *.workspace
 *.suo
 *.sln.docstates
+
+# Target-specific build directories
+build-*/
+
+# Generated target-specific SDK configurations
+sdkconfig.esp32c3
+sdkconfig.esp32c3.old
