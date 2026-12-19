@@ -72,72 +72,71 @@ void HandleSentPacket(const esp_now_send_info_t *,
   assert(result == pdPASS);
 }
 
-void ProcessGet(const protocol::HeaderDescriptor &header,
-                espnow::MacAddressView source, espnow::PayloadView payload) {
-  if (payload.empty()) {
-    return;
-  }
-
-  const auto get_type{protocol::DecodeGetHeader(payload[0])};
-
-  if (!get_type || *get_type != protocol::GetType::PING) {
-    return;
-  }
-
+void SendResponse(espnow::MacAddressView source, protocol::PacketId id,
+                  protocol::CommandId status) {
   if (!esp_now_is_peer_exist(source.data())) {
     esp_now_peer_info_t peer{};
-
     peer.channel = 0;
     peer.ifidx = WIFI_IF_STA;
     peer.encrypt = false;
-
     std::ranges::copy(source, peer.peer_addr);
 
-    if (esp_now_add_peer(&peer) != ESP_OK) {
+    const auto result{esp_now_add_peer(&peer)};
+    if (result != ESP_OK) {
+      ESP_LOGE(kTag, "Cannot add peer: %s", esp_err_to_name(result));
       return;
     }
   }
 
-  auto response_descriptor{header};
-  response_descriptor.packet_type = protocol::PacketType::RESPONSE;
-
-  std::array<std::uint8_t, protocol::kHeaderLength + 2> response{};
-
-  protocol::EncodeHeader(response_descriptor,
-                         std::span{response}.first<protocol::kHeaderLength>());
-
-  response[protocol::kHeaderLength] = protocol::EncodeResponseHeader({
-      .request_type = protocol::PacketType::GET,
-      .response_code = protocol::ResponseCode::OK,
-  });
-
-  response[protocol::kHeaderLength + 1] = protocol::EncodeGetHeader(*get_type);
-
+  const auto response{protocol::EncodeResponse(id, status)};
   const auto result{espnow::SendAndWait(source, response)};
-
   if (result != ESP_OK) {
     ESP_LOGE(kTag, "Send failed: %s", esp_err_to_name(result));
   }
 }
 
 void ProcessReceivedPacket(const espnow::ReceivedPacket &packet) {
-  const auto payload{packet.payload()};
+  using protocol::CommandId;
 
-  if (payload.size() < protocol::kHeaderLength) {
+  const auto bytes{packet.payload()};
+  if (bytes.size() < protocol::kHeaderLength) {
     return;
   }
 
   const auto header{
-      protocol::DecodeHeader(payload.first<protocol::kHeaderLength>())};
-
+      protocol::DecodeHeader(bytes.first<protocol::kHeaderLength>())};
   if (!header) {
     return;
   }
 
-  switch (header->packet_type) {
-  case protocol::PacketType::GET:
-    ProcessGet(*header, packet.source,
-               payload.subspan<protocol::kHeaderLength>());
+  const auto payload{bytes.subspan<protocol::kHeaderLength>()};
+  const auto id{header->packet_id};
+
+  switch (header->command_id) {
+  case CommandId::PING:
+    SendResponse(packet.source, id,
+                 protocol::Ping::Decode(payload)
+                     ? CommandId::RESPONSE_OK
+                     : CommandId::RESPONSE_INVALID_PAYLOAD);
+    break;
+
+  case CommandId::LIGHT_SET: {
+    const auto command{protocol::LightSet::Decode(payload)};
+    if (!command) {
+      SendResponse(packet.source, id, CommandId::RESPONSE_INVALID_PAYLOAD);
+      return;
+    }
+
+    ESP_LOGI(kTag, "LIGHT SET received (id=%u, mask=0x%02X)",
+             static_cast<unsigned>(id), static_cast<unsigned>(command->mask));
+    break;
+  }
+
+  case CommandId::GET_STATE:
+  case CommandId::GET_CONFIG:
+  case CommandId::GET_INFO:
+  case CommandId::LIGHT_FADE:
+    SendResponse(packet.source, id, CommandId::RESPONSE_UNSUPPORTED);
     break;
 
   default:

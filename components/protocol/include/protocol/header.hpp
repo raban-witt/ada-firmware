@@ -12,58 +12,65 @@
 
 namespace protocol {
 
-inline constexpr std::uint8_t kNoGroup{0};
-inline constexpr std::uint8_t kBroadcastMac[6]{
-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-};
-
 using PacketId = std::uint16_t;
+inline constexpr std::uint8_t kNoGroup{0};
+inline constexpr std::size_t kHeaderLength{4};
+using Header = std::array<std::uint8_t, kHeaderLength>;
 
-enum class PacketType : std::uint8_t {
-  GET = 0,
-  SET = 1,
-  FADE = 2,
-  RESPONSE = 3,
-  COUNT,
+enum class CommandId : std::uint8_t {
+  PING = 0x00,
+  GET_STATE = 0x01,
+  GET_CONFIG = 0x02,
+  GET_INFO = 0x03,
+  LIGHT_SET = 0x10,
+  LIGHT_FADE = 0x11,
+  RESPONSE_OK = 0xF0,
+  RESPONSE_UNSUPPORTED = 0xF1,
+  RESPONSE_INVALID_PAYLOAD = 0xF2,
 };
 
-enum class DeviceType : std::uint8_t {
-  GENERIC = 0,
-  LIGHT = 1,
-  COUNT,
-};
+[[nodiscard]] constexpr bool IsResponse(CommandId id) noexcept {
+  return id == CommandId::RESPONSE_OK ||
+         id == CommandId::RESPONSE_UNSUPPORTED ||
+         id == CommandId::RESPONSE_INVALID_PAYLOAD;
+}
 
-static_assert(std::to_underlying(PacketType::COUNT) <= 16);
-static_assert(std::to_underlying(DeviceType::COUNT) <= 16);
+[[nodiscard]] constexpr bool IsKnownCommand(CommandId id) noexcept {
+  switch (id) {
+  case CommandId::PING:
+  case CommandId::GET_STATE:
+  case CommandId::GET_CONFIG:
+  case CommandId::GET_INFO:
+  case CommandId::LIGHT_SET:
+  case CommandId::LIGHT_FADE:
+    return true;
+  default:
+    return IsResponse(id);
+  }
+}
 
 struct HeaderDescriptor {
   PacketId packet_id{};
-  PacketType packet_type{};
   std::uint8_t group_id{};
-  DeviceType device_type{};
+  CommandId command_id{};
 
   constexpr bool operator==(const HeaderDescriptor &) const = default;
 };
 
-inline constexpr std::size_t kHeaderLength{4};
-using Header = std::array<std::uint8_t, kHeaderLength>;
-
-constexpr void
-EncodeHeader(const HeaderDescriptor &descriptor,
-             std::span<std::uint8_t, kHeaderLength> header) noexcept {
-  assert(descriptor.packet_type < PacketType::COUNT);
-  assert(descriptor.device_type < DeviceType::COUNT);
+constexpr void EncodeHeader(std::span<std::uint8_t, kHeaderLength> header,
+                            const HeaderDescriptor &descriptor) noexcept {
+  assert(IsKnownCommand(descriptor.command_id));
+  assert(!IsResponse(descriptor.command_id) || descriptor.group_id == kNoGroup);
 
   WriteUint16LE(header, 0, descriptor.packet_id);
   header[2] = descriptor.group_id;
-  header[3] = PackNibbles(std::to_underlying(descriptor.packet_type),
-                          std::to_underlying(descriptor.device_type));
+  header[3] = std::to_underlying(descriptor.command_id);
 }
 
 [[nodiscard]] constexpr Header
 EncodeHeader(const HeaderDescriptor &descriptor) noexcept {
   Header header{};
-  EncodeHeader(descriptor, header);
+  EncodeHeader(header, descriptor);
   return header;
 }
 
@@ -74,34 +81,27 @@ ExtractGroupId(std::span<const std::uint8_t, kHeaderLength> header) noexcept {
 
 [[nodiscard]] constexpr std::optional<HeaderDescriptor>
 DecodeHeader(std::span<const std::uint8_t, kHeaderLength> header) noexcept {
-  const auto packet_type{static_cast<PacketType>(HighNibble(header[3]))};
-  const auto device_type{static_cast<DeviceType>(LowNibble(header[3]))};
-
-  if (packet_type >= PacketType::COUNT || device_type >= DeviceType::COUNT) {
+  const auto id{static_cast<CommandId>(header[3])};
+  const auto group{ExtractGroupId(header)};
+  if (!IsKnownCommand(id) || (IsResponse(id) && group != kNoGroup)) {
     return std::nullopt;
   }
 
   return HeaderDescriptor{
       .packet_id = ReadUint16LE(header, 0),
-      .packet_type = packet_type,
-      .group_id = ExtractGroupId(header),
-      .device_type = device_type,
+      .group_id = group,
+      .command_id = id,
   };
 }
 
 static_assert([] {
-  constexpr HeaderDescriptor descriptor{
-      .packet_id = 0xABCD,
-      .packet_type = PacketType::FADE,
-      .group_id = 255,
-      .device_type = DeviceType::LIGHT,
-  };
+  constexpr HeaderDescriptor descriptor{0xABCD, 255, CommandId::LIGHT_SET};
   constexpr auto header{EncodeHeader(descriptor)};
-  return header == Header{0xCD, 0xAB, 0xFF, 0x21} &&
+  return header == Header{0xCD, 0xAB, 0xFF, 0x10} &&
          DecodeHeader(header) == descriptor;
 }());
 
-static_assert(!DecodeHeader(Header{0x00, 0x00, 0x00, 0xF0}));
-static_assert(!DecodeHeader(Header{0x00, 0x00, 0x00, 0x0F}));
+static_assert(!DecodeHeader(Header{0, 0, 0, 0xFF}));
+static_assert(!DecodeHeader(Header{0, 0, 1, 0xF0}));
 
 } // namespace protocol

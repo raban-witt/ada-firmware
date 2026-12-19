@@ -31,6 +31,10 @@ enum class Parameter : std::uint8_t {
   return (mask & parameters) == parameters;
 }
 
+[[nodiscard]] constexpr bool IsValidMask(Parameter mask) noexcept {
+  return mask != Parameter::None && Contains(Parameter::All, mask);
+}
+
 static_assert((Parameter::Rgb | Parameter::White) == Parameter::Rgbw);
 static_assert(Contains(Parameter::All, Parameter::Rgbw));
 static_assert(!Contains(Parameter::Rgb, Parameter::Rgbw));

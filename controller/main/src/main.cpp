@@ -1,4 +1,3 @@
-
 #include "espnow.hpp"
 #include "protocol.hpp"
 #include "queue.hpp"
@@ -77,39 +76,24 @@ void HandleReceivedPacket(const esp_now_recv_info_t *info,
   assert(sent);
 }
 
-void ProcessReceivedPacket(const espnow::ReceivedPacket &packet) {
-  const auto payload{packet.payload()};
+constexpr protocol::PacketId kPingId{0xABCD};
 
-  if (payload.size() < protocol::kHeaderLength + 1) {
-    ESP_LOGW(kTag, "Packet too short");
+void ProcessReceivedPacket(const espnow::ReceivedPacket &packet) {
+  const auto bytes{packet.payload()};
+  if (bytes.size() != protocol::kHeaderLength) {
     return;
   }
 
   const auto header{
-      protocol::DecodeHeader(payload.first<protocol::kHeaderLength>())};
-
-  if (!header) {
-    ESP_LOGW(kTag, "Invalid header");
+      protocol::DecodeHeader(bytes.first<protocol::kHeaderLength>())};
+  if (!header || header->packet_id != kPingId ||
+      !protocol::IsResponse(header->command_id)) {
     return;
   }
 
-  if (header->packet_type != protocol::PacketType::RESPONSE) {
-    return;
-  }
-
-  const auto response{
-      protocol::DecodeResponseHeader(payload[protocol::kHeaderLength])};
-
-  if (!response) {
-    ESP_LOGW(kTag, "Invalid response header");
-    return;
-  }
-
-  ESP_LOGI(kTag, "Response received (ID: %u, group: %u, type: %u, code: %u)",
+  ESP_LOGI(kTag, "Response received (ID: %u, status: 0x%02X)",
            static_cast<unsigned>(header->packet_id),
-           static_cast<unsigned>(header->group_id),
-           static_cast<unsigned>(response->request_type),
-           static_cast<unsigned>(response->response_code));
+           static_cast<unsigned>(header->command_id));
 }
 
 void ApplicationTask(void *) {
@@ -117,21 +101,12 @@ void ApplicationTask(void *) {
 
   Event event{};
 
-  const protocol::HeaderDescriptor header{
-      .packet_id = 0,
-      .packet_type = protocol::PacketType::GET,
-  };
-
   espnow::OutgoingPacket packet{
       .destination = espnow::kBroadcastMac,
-      .size = protocol::kHeaderLength + 1,
   };
 
-  protocol::EncodeHeader(
-      header, std::span{packet.data}.first<protocol::kHeaderLength>());
-
-  packet.data[protocol::kHeaderLength] =
-      protocol::EncodeGetHeader(protocol::GetType::PING);
+  packet.size = protocol::EncodePacket(packet.data, kPingId, protocol::kNoGroup,
+                                       protocol::Ping{});
 
   [[maybe_unused]] const bool sent{tx_queue.Send(packet)};
   assert(sent);
