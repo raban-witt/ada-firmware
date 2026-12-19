@@ -16,6 +16,13 @@ CompileFlags:
 
 ---
 If:
+  PathMatch: components/.*\.hpp
+CompileFlags:
+  Remove: [-x, -std=*]
+  Add: [-xc++, -std=gnu++2c]
+
+---
+If:
   PathMatch: components/protocol/.*
 CompileFlags:
   Add:
