@@ -7,3 +7,5 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(MINIMAL_BUILD ON)
 
 project(receiver)
+
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/clangd.cmake")

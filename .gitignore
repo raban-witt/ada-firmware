@@ -83,3 +83,6 @@ build-*/
 # Generated target-specific SDK configurations
 sdkconfig.esp32c3
 sdkconfig.esp32c3.old
+
+# Generated clangd configuration
+/components/.clangd
