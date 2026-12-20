@@ -39,7 +39,7 @@ inline constexpr std::array kChannels{
   LEDC_CHANNEL_4,
 };
 
-constexpr std::uint32_t
+[[nodiscard]] constexpr std::uint32_t
 Duty(light::Intensity value, light::Intensity brightness) noexcept {
   constexpr std::uint32_t max{light::kMaxIntensity};
 
@@ -48,7 +48,7 @@ Duty(light::Intensity value, light::Intensity brightness) noexcept {
   return (scaled * kMaxDuty + max / 2) / max;
 }
 
-constexpr std::uint32_t
+[[nodiscard]] constexpr std::uint32_t
 ColdDuty(std::uint32_t white, light::Kelvin temperature) noexcept {
   constexpr std::uint32_t warm{3000};
   constexpr std::uint32_t cold{6500};

@@ -239,7 +239,7 @@ void StartNormalOperation() {
   ESP_ERROR_CHECK(ota::ConfirmFirmware());
 }
 
-std::optional<MaintenanceReason> InitializeReceiver() {
+[[nodiscard]] std::optional<MaintenanceReason> InitializeReceiver() {
   const auto pwm_result{LightDriver::Init()};
 
   if (pwm_result != ESP_OK) {

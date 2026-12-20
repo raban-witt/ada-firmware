@@ -30,7 +30,7 @@ constexpr char kTag[]{"Maintenance"};
 constexpr std::uint8_t kChannel{1};
 constexpr std::uint8_t kMaxConnections{1};
 
-esp_err_t StartAccessPoint(std::string_view password) {
+[[nodiscard]] esp_err_t StartAccessPoint(std::string_view password) {
   if (password.size() < 8 || password.size() > 63 ||
       password.find('\0') != std::string_view::npos) {
     return ESP_ERR_INVALID_ARG;
@@ -300,7 +300,7 @@ esp_err_t HandleReboot(httpd_req_t* request) {
   esp_restart();
 }
 
-esp_err_t StartHttpServer() {
+[[nodiscard]] esp_err_t StartHttpServer() {
   const httpd_config_t config = HTTPD_DEFAULT_CONFIG();
 
   httpd_handle_t server{};

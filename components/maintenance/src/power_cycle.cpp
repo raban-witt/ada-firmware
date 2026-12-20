@@ -17,7 +17,9 @@ constexpr char kKey[]{"power_cycles"};
 
 constexpr std::uint8_t kRequiredPowerCycles{5};
 
-std::expected<std::uint8_t, esp_err_t> ReadCount(nvs::NVSHandle& handle) {
+[[nodiscard]] std::expected<std::uint8_t, esp_err_t> ReadCount(
+  nvs::NVSHandle& handle
+) {
   std::uint8_t count{};
 
   const auto result{handle.get_item(kKey, count)};
@@ -33,7 +35,7 @@ std::expected<std::uint8_t, esp_err_t> ReadCount(nvs::NVSHandle& handle) {
   return std::unexpected{result};
 }
 
-esp_err_t WriteCount(nvs::NVSHandle& handle, std::uint8_t count) {
+[[nodiscard]] esp_err_t WriteCount(nvs::NVSHandle& handle, std::uint8_t count) {
   ESP_RETURN_ON_ERROR(
     handle.set_item(kKey, count),
     kTag,
