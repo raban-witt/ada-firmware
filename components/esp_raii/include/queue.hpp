@@ -35,8 +35,7 @@ public:
   Queue(const Queue &) = delete;
   Queue &operator=(const Queue &) = delete;
 
-  Queue(Queue &&other) noexcept
-      : handle_{std::exchange(other.handle_, nullptr)} {}
+  Queue(Queue &&) = delete;
   Queue &operator=(Queue &&) = delete;
 
   [[nodiscard]] bool Send(const T &item,
@@ -54,8 +53,6 @@ public:
     }
     return xQueueReceive(handle_, &item, timeout) == pdTRUE;
   }
-
-  [[nodiscard]] QueueHandle_t native_handle() const noexcept { return handle_; }
 
 private:
   QueueHandle_t handle_{nullptr};
