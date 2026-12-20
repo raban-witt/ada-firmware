@@ -1,6 +1,9 @@
 idf_component_register(
     SRCS
         "src/main.cpp"
+        "src/application.cpp"
+    PRIV_INCLUDE_DIRS
+        "include"
     PRIV_REQUIRES
         animation
         light
