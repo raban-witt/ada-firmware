@@ -1,6 +1,7 @@
 #include "application.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
@@ -38,6 +39,8 @@ groups::Membership membership;
 esp_raii::Queue<espnow::ReceivedPacket, 8> rx_queue;
 TaskHandle_t application_task{nullptr};
 
+std::atomic<std::uint32_t> rx_overflows{};
+
 void HandleReceivedPacket(
   const esp_now_recv_info_t* info,
   const std::uint8_t* data,
@@ -65,7 +68,7 @@ void HandleReceivedPacket(
   }
 
   if (!rx_queue.Send(packet, 0)) {
-    return;
+    rx_overflows.fetch_add(1, std::memory_order_relaxed);
   }
 }
 
@@ -210,12 +213,35 @@ void ProcessReceivedPacket(
 }
 
 void ApplicationTask(void*) {
+  constexpr auto report_interval{pdMS_TO_TICKS(1000)};
+
   espnow::ReceivedPacket packet{};
   light::Engine engine{};
+
+  std::uint32_t reported_overflows{};
+  auto last_report{xTaskGetTickCount() - report_interval};
 
   while (true) {
     if (!rx_queue.Receive(packet)) {
       continue;
+    }
+
+    const auto overflows{rx_overflows.load(std::memory_order_relaxed)};
+
+    if (overflows != reported_overflows) {
+      const auto now{xTaskGetTickCount()};
+
+      if (now - last_report >= report_interval) {
+        ESP_LOGW(
+          kTag,
+          "RX queue overflow: %u packets dropped (total: %u)",
+          static_cast<unsigned>(overflows - reported_overflows),
+          static_cast<unsigned>(overflows)
+        );
+
+        reported_overflows = overflows;
+        last_report = now;
+      }
     }
 
     ProcessReceivedPacket(engine, packet);
