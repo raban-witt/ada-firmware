@@ -1,14 +1,11 @@
 #include "espnow.hpp"
 
 #include <algorithm>
-#include <cstdlib>
 
 #include <esp_err.h>
 #include <esp_event.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 
 namespace espnow {
 void InitWifi() {
@@ -56,24 +53,5 @@ bool CopyReceivedPacket(
   std::copy_n(data, packet.size, packet.data.begin());
 
   return true;
-}
-
-esp_err_t
-SendAndWait(MacAddressView destination, PayloadView payload) noexcept {
-  const auto result{
-    esp_now_send(destination.data(), payload.data(), payload.size())
-  };
-
-  if (result != ESP_OK) {
-    return result;
-  }
-
-  std::uint32_t status{};
-
-  if (xTaskNotifyWait(0, 0, &status, portMAX_DELAY) != pdTRUE) {
-    std::abort();
-  }
-
-  return status == ESP_NOW_SEND_SUCCESS ? ESP_OK : ESP_FAIL;
 }
 }  // namespace espnow

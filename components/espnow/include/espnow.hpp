@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <span>
 
-#include <esp_err.h>
 #include <esp_now.h>
 
 namespace espnow {
@@ -38,8 +37,4 @@ void InitEspNow();
   int len,
   ReceivedPacket& packet
 ) noexcept;
-
-[[nodiscard]] esp_err_t
-SendAndWait(MacAddressView destination, PayloadView payload) noexcept;
-
 }  // namespace espnow

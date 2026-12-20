@@ -82,6 +82,27 @@ void HandleSentPacket(
   assert(result == pdPASS);
 }
 
+[[nodiscard]] esp_err_t SendAndWait(
+  espnow::MacAddressView destination,
+  espnow::PayloadView payload
+) noexcept {
+  const auto result{
+    esp_now_send(destination.data(), payload.data(), payload.size())
+  };
+
+  if (result != ESP_OK) {
+    return result;
+  }
+
+  std::uint32_t status{};
+
+  if (xTaskNotifyWait(0, 0, &status, portMAX_DELAY) != pdTRUE) {
+    std::abort();
+  }
+
+  return status == ESP_NOW_SEND_SUCCESS ? ESP_OK : ESP_FAIL;
+}
+
 void SendResponse(
   espnow::MacAddressView source,
   protocol::PacketId id,
@@ -104,7 +125,7 @@ void SendResponse(
   }
 
   const auto response{protocol::EncodeResponse(id, status)};
-  const auto result{espnow::SendAndWait(source, response)};
+  const auto result{SendAndWait(source, response)};
 
   if (result != ESP_OK) {
     ESP_LOGE(kTag, "Send failed: %s", esp_err_to_name(result));
