@@ -13,8 +13,11 @@ ReadUint16LE(std::span<const std::uint8_t> bytes, std::size_t offset) noexcept {
   return static_cast<std::uint16_t>(bytes[offset] | (bytes[offset + 1] << 8));
 }
 
-constexpr void WriteUint16LE(std::span<std::uint8_t> bytes, std::size_t offset,
-                             std::uint16_t value) noexcept {
+constexpr void WriteUint16LE(
+  std::span<std::uint8_t> bytes,
+  std::size_t offset,
+  std::uint16_t value
+) noexcept {
   assert(offset < bytes.size() && bytes.size() - offset >= 2);
   bytes[offset] = static_cast<std::uint8_t>(value);
   bytes[offset + 1] = static_cast<std::uint8_t>(value >> 8);
@@ -27,8 +30,11 @@ ReadUint32LE(std::span<const std::uint8_t> bytes, std::size_t offset) noexcept {
   return low | (high << 16);
 }
 
-constexpr void WriteUint32LE(std::span<std::uint8_t> bytes, std::size_t offset,
-                             std::uint32_t value) noexcept {
+constexpr void WriteUint32LE(
+  std::span<std::uint8_t> bytes,
+  std::size_t offset,
+  std::uint32_t value
+) noexcept {
   WriteUint16LE(bytes, offset, static_cast<std::uint16_t>(value));
   WriteUint16LE(bytes, offset + 2, static_cast<std::uint16_t>(value >> 16));
 }
@@ -40,4 +46,4 @@ static_assert([] {
          ReadUint16LE(bytes, 1) == 0xABCD;
 }());
 
-} // namespace protocol
+}  // namespace protocol

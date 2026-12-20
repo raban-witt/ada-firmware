@@ -17,7 +17,7 @@ struct State {
   Kelvin temperature{3000};
   Intensity brightness{kMaxIntensity};
 
-  constexpr bool operator==(const State &) const = default;
+  constexpr bool operator==(const State&) const = default;
 };
 
-} // namespace light
+}  // namespace light

@@ -15,21 +15,23 @@ struct Ping {
   static constexpr std::size_t kPayloadLength{0};
   using Payload = std::array<std::uint8_t, kPayloadLength>;
 
-  constexpr void
-  Encode(std::span<std::uint8_t, kPayloadLength>) const noexcept {}
+  constexpr void Encode(
+    std::span<std::uint8_t, kPayloadLength>
+  ) const noexcept {}
 
-  [[nodiscard]] static constexpr std::optional<Ping>
-  Decode(std::span<const std::uint8_t> bytes) noexcept {
+  [[nodiscard]] static constexpr std::optional<Ping> Decode(
+    std::span<const std::uint8_t> bytes
+  ) noexcept {
     if (!bytes.empty()) {
       return std::nullopt;
     }
     return Ping{};
   }
 
-  constexpr bool operator==(const Ping &) const = default;
+  constexpr bool operator==(const Ping&) const = default;
 };
 
 static_assert(Ping::Decode({}) == Ping{});
 static_assert(!Ping::Decode(std::array<std::uint8_t, 1>{0}));
 
-} // namespace protocol
+}  // namespace protocol

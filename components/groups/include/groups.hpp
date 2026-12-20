@@ -8,7 +8,7 @@
 namespace groups {
 
 class Membership {
-public:
+ public:
   void Add(std::uint8_t group_id) noexcept;
   void Remove(std::uint8_t group_id) noexcept;
   void Clear() noexcept;
@@ -18,8 +18,8 @@ public:
   [[nodiscard]] esp_err_t Load();
   [[nodiscard]] esp_err_t Save() const;
 
-private:
+ private:
   std::array<std::uint8_t, 32> data_{};
 };
 
-} // namespace groups
+}  // namespace groups

@@ -38,16 +38,17 @@ struct Fade {
       return to;
     }
 
-    const float progress{static_cast<float>(elapsed) /
-                         static_cast<float>(duration)};
+    const float progress{
+      static_cast<float>(elapsed) / static_cast<float>(duration)
+    };
 
     return Interpolate(from, to, easing(progress));
   }
 
-private:
+ private:
   [[nodiscard]] constexpr std::uint64_t Elapsed(Timestamp now) const noexcept {
     return static_cast<std::uint64_t>(now) - static_cast<std::uint64_t>(start);
   }
 };
 
-} // namespace animation
+}  // namespace animation

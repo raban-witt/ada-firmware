@@ -11,4 +11,4 @@ namespace maintenance {
 [[nodiscard]] std::expected<bool, esp_err_t> RegisterPowerCycle();
 
 [[nodiscard]] esp_err_t ResetPowerCycleCount();
-} // namespace maintenance
+}  // namespace maintenance

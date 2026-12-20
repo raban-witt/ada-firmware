@@ -66,34 +66,34 @@ enum class Easing : std::uint8_t {
 namespace detail {
 
 inline constexpr std::array kEasingFunctions{
-    Linear,
+  Linear,
 
-    PowerIn<2>,  PowerOut<2>,  PowerInOut<2>,
+  PowerIn<2>,  PowerOut<2>,  PowerInOut<2>,
 
-    PowerIn<3>,  PowerOut<3>,  PowerInOut<3>,
+  PowerIn<3>,  PowerOut<3>,  PowerInOut<3>,
 
-    PowerIn<4>,  PowerOut<4>,  PowerInOut<4>,
+  PowerIn<4>,  PowerOut<4>,  PowerInOut<4>,
 
-    PowerIn<5>,  PowerOut<5>,  PowerInOut<5>,
+  PowerIn<5>,  PowerOut<5>,  PowerInOut<5>,
 
-    SineIn,      SineOut,      SineInOut,
+  SineIn,      SineOut,      SineInOut,
 
-    ExpoIn,      ExpoOut,      ExpoInOut,
+  ExpoIn,      ExpoOut,      ExpoInOut,
 
-    CircIn,      CircOut,      CircInOut,
+  CircIn,      CircOut,      CircInOut,
 
-    BounceIn,    BounceOut,    BounceInOut,
+  BounceIn,    BounceOut,    BounceInOut,
 
-    BackIn<>,    BackOut<>,    BackInOut<>,
+  BackIn<>,    BackOut<>,    BackInOut<>,
 
-    ElasticIn<>, ElasticOut<>, ElasticInOut<>,
+  ElasticIn<>, ElasticOut<>, ElasticInOut<>,
 
-    Steps<1>,    Steps<2>,     Steps<4>,       Steps<8>, Steps<16>,
+  Steps<1>,    Steps<2>,     Steps<4>,       Steps<8>, Steps<16>,
 };
 
 static_assert(kEasingFunctions.size() == std::to_underlying(Easing::Count));
 
-} // namespace detail
+}  // namespace detail
 
 [[nodiscard]] constexpr bool IsValidEasing(Easing easing) noexcept {
   return easing < Easing::Count;
@@ -105,4 +105,4 @@ static_assert(kEasingFunctions.size() == std::to_underlying(Easing::Count));
   return detail::kEasingFunctions[std::to_underlying(easing)];
 }
 
-} // namespace animation
+}  // namespace animation

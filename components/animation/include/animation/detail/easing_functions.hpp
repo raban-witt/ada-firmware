@@ -202,8 +202,9 @@ template <int Count = 1, bool ImmediateStart = false>
   }
 
   constexpr float inverse_steps{1.0f / Count};
-  constexpr float multiplier{static_cast<float>(Count) +
-                             (ImmediateStart ? 0.0f : 1.0f)};
+  constexpr float multiplier{
+    static_cast<float>(Count) + (ImmediateStart ? 0.0f : 1.0f)
+  };
   constexpr int offset{ImmediateStart ? 1 : 0};
 
   const auto step{static_cast<int>(multiplier * p)};
@@ -224,8 +225,10 @@ template <float Amplitude = 1.0f, float Period = 0.3f>
   constexpr float period{Period / std::min(Amplitude, 1.0f)};
   constexpr float omega{2.0f * std::numbers::pi_v<float> / period};
 
-  const float phase{amplitude == 1.0f ? std::numbers::pi_v<float> / 2.0f
-                                      : std::asin(1.0f / amplitude)};
+  const float phase{
+    amplitude == 1.0f ? std::numbers::pi_v<float> / 2.0f
+                      : std::asin(1.0f / amplitude)
+  };
 
   return amplitude * std::exp2(-10.0f * p) * std::sin(p * omega - phase) + 1.0f;
 }
@@ -244,8 +247,8 @@ template <float Amplitude = 1.0f, float Period = 0.45f>
   assert(p >= 0.0f && p <= 1.0f);
 
   return p < 0.5f
-             ? ElasticIn<Amplitude, Period>(p * 2.0f) * 0.5f
-             : ElasticOut<Amplitude, Period>(p * 2.0f - 1.0f) * 0.5f + 0.5f;
+           ? ElasticIn<Amplitude, Period>(p * 2.0f) * 0.5f
+           : ElasticOut<Amplitude, Period>(p * 2.0f - 1.0f) * 0.5f + 0.5f;
 }
 
-} // namespace animation::detail
+}  // namespace animation::detail

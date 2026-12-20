@@ -7,10 +7,10 @@ namespace {
 
 constexpr char kTag[]{"OTA"};
 
-} // namespace
+}  // namespace
 
 esp_err_t ConfirmFirmware() {
-  const auto *partition{esp_ota_get_running_partition()};
+  const auto* partition{esp_ota_get_running_partition()};
 
   esp_ota_img_states_t state{};
 
@@ -48,7 +48,7 @@ esp_err_t Update::Begin(std::size_t image_size) noexcept {
     return ESP_ERR_INVALID_STATE;
   }
 
-  const auto *partition{esp_ota_get_next_update_partition(nullptr)};
+  const auto* partition{esp_ota_get_next_update_partition(nullptr)};
 
   if (!partition) {
     return ESP_ERR_NOT_FOUND;
@@ -106,7 +106,7 @@ esp_err_t Update::Finish() noexcept {
     return ESP_ERR_INVALID_SIZE;
   }
 
-  const auto *partition{partition_};
+  const auto* partition{partition_};
 
   const auto result{esp_ota_end(handle_)};
 
@@ -120,4 +120,4 @@ esp_err_t Update::Finish() noexcept {
   return esp_ota_set_boot_partition(partition);
 }
 
-} // namespace ota
+}  // namespace ota

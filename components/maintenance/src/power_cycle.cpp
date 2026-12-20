@@ -17,7 +17,7 @@ constexpr auto kKey{"power_cycles"};
 
 constexpr std::uint8_t kRequiredPowerCycles{5};
 
-std::expected<std::uint8_t, esp_err_t> ReadCount(nvs::NVSHandle &handle) {
+std::expected<std::uint8_t, esp_err_t> ReadCount(nvs::NVSHandle& handle) {
   std::uint8_t count{};
 
   const auto result{handle.get_item(kKey, count)};
@@ -33,14 +33,17 @@ std::expected<std::uint8_t, esp_err_t> ReadCount(nvs::NVSHandle &handle) {
   return std::unexpected{result};
 }
 
-esp_err_t WriteCount(nvs::NVSHandle &handle, std::uint8_t count) {
-  ESP_RETURN_ON_ERROR(handle.set_item(kKey, count), kTag,
-                      "Failed to write power cycle count");
+esp_err_t WriteCount(nvs::NVSHandle& handle, std::uint8_t count) {
+  ESP_RETURN_ON_ERROR(
+    handle.set_item(kKey, count),
+    kTag,
+    "Failed to write power cycle count"
+  );
 
   return handle.commit();
 }
 
-} // namespace
+}  // namespace
 
 std::expected<bool, esp_err_t> RegisterPowerCycle() {
   if (esp_reset_reason() != ESP_RST_POWERON) {
@@ -63,9 +66,9 @@ std::expected<bool, esp_err_t> RegisterPowerCycle() {
 
   const bool threshold_reached{*count >= kRequiredPowerCycles - 1};
 
-  const auto next_count{threshold_reached
-                            ? std::uint8_t{0}
-                            : static_cast<std::uint8_t>(*count + 1)};
+  const auto next_count{
+    threshold_reached ? std::uint8_t{0} : static_cast<std::uint8_t>(*count + 1)
+  };
 
   if (const auto result{WriteCount(*handle, next_count)}; result != ESP_OK) {
     return std::unexpected{result};
@@ -74,8 +77,12 @@ std::expected<bool, esp_err_t> RegisterPowerCycle() {
   if (threshold_reached) {
     ESP_LOGI(kTag, "Maintenance requested");
   } else {
-    ESP_LOGI(kTag, "Power cycle %u/%u", static_cast<unsigned>(next_count),
-             static_cast<unsigned>(kRequiredPowerCycles));
+    ESP_LOGI(
+      kTag,
+      "Power cycle %u/%u",
+      static_cast<unsigned>(next_count),
+      static_cast<unsigned>(kRequiredPowerCycles)
+    );
   }
 
   return threshold_reached;
@@ -98,12 +105,15 @@ esp_err_t ResetPowerCycleCount() {
     return ESP_OK;
   }
 
-  ESP_RETURN_ON_ERROR(WriteCount(*handle, 0), kTag,
-                      "Failed to reset power cycle count");
+  ESP_RETURN_ON_ERROR(
+    WriteCount(*handle, 0),
+    kTag,
+    "Failed to reset power cycle count"
+  );
 
   ESP_LOGI(kTag, "Power cycle count reset");
 
   return ESP_OK;
 }
 
-} // namespace maintenance
+}  // namespace maintenance

@@ -26,8 +26,8 @@ enum class Parameter : std::uint8_t {
   return static_cast<Parameter>(std::to_underlying(a) & std::to_underlying(b));
 }
 
-[[nodiscard]] constexpr bool Contains(Parameter mask,
-                                      Parameter parameters) noexcept {
+[[nodiscard]] constexpr bool
+Contains(Parameter mask, Parameter parameters) noexcept {
   return (mask & parameters) == parameters;
 }
 
@@ -39,4 +39,4 @@ static_assert((Parameter::Rgb | Parameter::White) == Parameter::Rgbw);
 static_assert(Contains(Parameter::All, Parameter::Rgbw));
 static_assert(!Contains(Parameter::Rgb, Parameter::Rgbw));
 
-} // namespace light
+}  // namespace light

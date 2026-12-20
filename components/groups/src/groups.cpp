@@ -3,15 +3,15 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "esp_err.h"
 #include <nvs.h>
 #include <nvs_handle.hpp>
+#include "esp_err.h"
 
 namespace groups {
 namespace {
 constexpr char kNvsNamespace[]{"receiver"};
 constexpr char kGroupsKey[]{"groups"};
-} // namespace
+}  // namespace
 
 void Membership::Add(std::uint8_t group_id) noexcept {
   if (group_id == 0) {
@@ -37,7 +37,9 @@ void Membership::Remove(std::uint8_t group_id) noexcept {
   data_[byte_index] &= static_cast<std::uint8_t>(~mask);
 }
 
-void Membership::Clear() noexcept { data_.fill(0); }
+void Membership::Clear() noexcept {
+  data_.fill(0);
+}
 
 bool Membership::contains(std::uint8_t group_id) const noexcept {
   if (group_id == 0) {
@@ -111,4 +113,4 @@ esp_err_t Membership::Save() const {
   return handle->commit();
 }
 
-} // namespace groups
+}  // namespace groups

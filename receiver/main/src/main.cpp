@@ -29,10 +29,10 @@ namespace {
 constexpr char kTag[]{"Receiver"};
 
 using LightDriver = light_pwm::Driver<light_pwm::RgbwPins{
-    .red = GPIO_NUM_4,
-    .green = GPIO_NUM_5,
-    .blue = GPIO_NUM_6,
-    .white = GPIO_NUM_7,
+  .red = GPIO_NUM_4,
+  .green = GPIO_NUM_5,
+  .blue = GPIO_NUM_6,
+  .white = GPIO_NUM_7,
 }>;
 
 constexpr auto kPowerCycleWindow{pdMS_TO_TICKS(3000)};
@@ -50,15 +50,21 @@ groups::Membership membership;
 esp_raii::Queue<espnow::ReceivedPacket, 8> rx_queue;
 TaskHandle_t application_task{nullptr};
 
-void HandleReceivedPacket(const esp_now_recv_info_t *info,
-                          const std::uint8_t *data, int len) noexcept {
+void HandleReceivedPacket(
+  const esp_now_recv_info_t* info,
+  const std::uint8_t* data,
+  int len
+) noexcept {
   if (!data || len < static_cast<int>(protocol::kHeaderLength)) {
     return;
   }
 
   const auto group_id{protocol::ExtractGroupId(
-      std::span<const std::uint8_t, protocol::kHeaderLength>{
-          data, protocol::kHeaderLength})};
+    std::span<const std::uint8_t, protocol::kHeaderLength>{
+      data,
+      protocol::kHeaderLength
+    }
+  )};
 
   if (group_id != protocol::kNoGroup && !membership.contains(group_id)) {
     return;
@@ -75,17 +81,24 @@ void HandleReceivedPacket(const esp_now_recv_info_t *info,
   }
 }
 
-void HandleSentPacket(const esp_now_send_info_t *,
-                      esp_now_send_status_t status) noexcept {
-  [[maybe_unused]] const auto result{
-      xTaskNotify(application_task, static_cast<std::uint32_t>(status),
-                  eSetValueWithoutOverwrite)};
+void HandleSentPacket(
+  const esp_now_send_info_t*,
+  esp_now_send_status_t status
+) noexcept {
+  [[maybe_unused]] const auto result{xTaskNotify(
+    application_task,
+    static_cast<std::uint32_t>(status),
+    eSetValueWithoutOverwrite
+  )};
 
   assert(result == pdPASS);
 }
 
-void SendResponse(espnow::MacAddressView source, protocol::PacketId id,
-                  protocol::CommandId status) {
+void SendResponse(
+  espnow::MacAddressView source,
+  protocol::PacketId id,
+  protocol::CommandId status
+) {
   if (!esp_now_is_peer_exist(source.data())) {
     esp_now_peer_info_t peer{};
     peer.channel = 0;
@@ -107,8 +120,10 @@ void SendResponse(espnow::MacAddressView source, protocol::PacketId id,
   }
 }
 
-void ProcessReceivedPacket(light::Engine &engine,
-                           const espnow::ReceivedPacket &packet) {
+void ProcessReceivedPacket(
+  light::Engine& engine,
+  const espnow::ReceivedPacket& packet
+) {
   using protocol::CommandId;
 
   const auto bytes{packet.payload()};
@@ -118,7 +133,8 @@ void ProcessReceivedPacket(light::Engine &engine,
   }
 
   const auto header{
-      protocol::DecodeHeader(bytes.first<protocol::kHeaderLength>())};
+    protocol::DecodeHeader(bytes.first<protocol::kHeaderLength>())
+  };
 
   if (!header) {
     return;
@@ -128,54 +144,60 @@ void ProcessReceivedPacket(light::Engine &engine,
   const auto id{header->packet_id};
 
   switch (header->command_id) {
-  case CommandId::PING:
-    SendResponse(packet.source, id,
-                 protocol::Ping::Decode(payload)
-                     ? CommandId::RESPONSE_OK
-                     : CommandId::RESPONSE_INVALID_PAYLOAD);
-    break;
+    case CommandId::PING:
+      SendResponse(
+        packet.source,
+        id,
+        protocol::Ping::Decode(payload) ? CommandId::RESPONSE_OK
+                                        : CommandId::RESPONSE_INVALID_PAYLOAD
+      );
+      break;
 
-  case CommandId::LIGHT_SET: {
-    const auto command{protocol::LightSet::Decode(payload)};
+    case CommandId::LIGHT_SET: {
+      const auto command{protocol::LightSet::Decode(payload)};
 
-    if (!command) {
-      SendResponse(packet.source, id, CommandId::RESPONSE_INVALID_PAYLOAD);
-      return;
-    }
+      if (!command) {
+        SendResponse(packet.source, id, CommandId::RESPONSE_INVALID_PAYLOAD);
+        return;
+      }
 
-    engine.Set(command->mask, command->state);
+      engine.Set(command->mask, command->state);
 
-    const auto state{engine.StateAt(esp_timer_get_time())};
+      const auto state{engine.StateAt(esp_timer_get_time())};
 
-    if (const auto result{LightDriver::Write(state)}; result != ESP_OK) {
-      ESP_LOGE(kTag, "PWM update failed: %s", esp_err_to_name(result));
-      return;
-    }
+      if (const auto result{LightDriver::Write(state)}; result != ESP_OK) {
+        ESP_LOGE(kTag, "PWM update failed: %s", esp_err_to_name(result));
+        return;
+      }
 
-    ESP_LOGI(
-        kTag, "R=%u G=%u B=%u W=%u T=%u K BRI=%u",
-        static_cast<unsigned>(state.red), static_cast<unsigned>(state.green),
-        static_cast<unsigned>(state.blue), static_cast<unsigned>(state.white),
+      ESP_LOGI(
+        kTag,
+        "R=%u G=%u B=%u W=%u T=%u K BRI=%u",
+        static_cast<unsigned>(state.red),
+        static_cast<unsigned>(state.green),
+        static_cast<unsigned>(state.blue),
+        static_cast<unsigned>(state.white),
         static_cast<unsigned>(state.temperature),
-        static_cast<unsigned>(state.brightness));
+        static_cast<unsigned>(state.brightness)
+      );
 
-    break;
-  }
+      break;
+    }
 
-  case CommandId::GET_STATE:
-  case CommandId::GET_CONFIG:
-  case CommandId::GET_INFO:
-  case CommandId::LIGHT_FADE_TO:
-  case CommandId::LIGHT_FADE_FROM_TO:
-    SendResponse(packet.source, id, CommandId::RESPONSE_UNSUPPORTED);
-    break;
+    case CommandId::GET_STATE:
+    case CommandId::GET_CONFIG:
+    case CommandId::GET_INFO:
+    case CommandId::LIGHT_FADE_TO:
+    case CommandId::LIGHT_FADE_FROM_TO:
+      SendResponse(packet.source, id, CommandId::RESPONSE_UNSUPPORTED);
+      break;
 
-  default:
-    break;
+    default:
+      break;
   }
 }
 
-void ApplicationTask(void *) {
+void ApplicationTask(void*) {
   espnow::ReceivedPacket packet{};
   light::Engine engine{};
 
@@ -200,8 +222,15 @@ void StartNormalOperation() {
 
   ESP_ERROR_CHECK(esp_now_register_send_cb(HandleSentPacket));
 
-  if (xTaskCreatePinnedToCore(ApplicationTask, "ApplicationTask", 4096, nullptr,
-                              6, &application_task, 0) != pdPASS) {
+  if (xTaskCreatePinnedToCore(
+        ApplicationTask,
+        "ApplicationTask",
+        4096,
+        nullptr,
+        6,
+        &application_task,
+        0
+      ) != pdPASS) {
     std::abort();
   }
 
@@ -214,8 +243,11 @@ std::optional<MaintenanceReason> InitializeReceiver() {
   const auto pwm_result{LightDriver::Init()};
 
   if (pwm_result != ESP_OK) {
-    ESP_LOGE(kTag, "PWM initialization failed: %s",
-             esp_err_to_name(pwm_result));
+    ESP_LOGE(
+      kTag,
+      "PWM initialization failed: %s",
+      esp_err_to_name(pwm_result)
+    );
   }
 
   if (const auto result{nvs_flash_init()}; result != ESP_OK) {
@@ -231,8 +263,11 @@ std::optional<MaintenanceReason> InitializeReceiver() {
   const auto result{maintenance::RegisterPowerCycle()};
 
   if (!result) {
-    ESP_LOGE(kTag, "Power cycle registration failed: %s",
-             esp_err_to_name(result.error()));
+    ESP_LOGE(
+      kTag,
+      "Power cycle registration failed: %s",
+      esp_err_to_name(result.error())
+    );
 
     return MaintenanceReason::StorageFailure;
   }
@@ -269,7 +304,7 @@ void StartMaintenance(MaintenanceReason reason) {
   }
 }
 
-} // namespace
+}  // namespace
 
 extern "C" void app_main() {
   auto start_tick{xTaskGetTickCount()};
@@ -287,7 +322,10 @@ extern "C" void app_main() {
 
   if (const auto result{maintenance::ResetPowerCycleCount()};
       result != ESP_OK) {
-    ESP_LOGE(kTag, "Failed to reset power cycle count: %s",
-             esp_err_to_name(result));
+    ESP_LOGE(
+      kTag,
+      "Failed to reset power cycle count: %s",
+      esp_err_to_name(result)
+    );
   }
 }

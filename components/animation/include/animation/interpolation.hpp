@@ -18,4 +18,4 @@ Interpolate(std::uint16_t from, std::uint16_t to, float p) noexcept {
   return static_cast<std::uint16_t>(std::clamp(value, 0.0f, max) + 0.5f);
 }
 
-} // namespace animation
+}  // namespace animation

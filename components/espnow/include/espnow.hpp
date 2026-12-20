@@ -32,11 +32,14 @@ struct ReceivedPacket {
 void InitWifi();
 void InitEspNow();
 
-[[nodiscard]] bool CopyReceivedPacket(const esp_now_recv_info_t *info,
-                                      const std::uint8_t *data, int len,
-                                      ReceivedPacket &packet) noexcept;
+[[nodiscard]] bool CopyReceivedPacket(
+  const esp_now_recv_info_t* info,
+  const std::uint8_t* data,
+  int len,
+  ReceivedPacket& packet
+) noexcept;
 
-[[nodiscard]] esp_err_t SendAndWait(MacAddressView destination,
-                                    PayloadView payload) noexcept;
+[[nodiscard]] esp_err_t
+SendAndWait(MacAddressView destination, PayloadView payload) noexcept;
 
-} // namespace espnow
+}  // namespace espnow

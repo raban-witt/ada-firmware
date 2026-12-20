@@ -38,16 +38,16 @@ enum class CommandId : std::uint8_t {
 
 [[nodiscard]] constexpr bool IsKnownCommand(CommandId id) noexcept {
   switch (id) {
-  case CommandId::PING:
-  case CommandId::GET_STATE:
-  case CommandId::GET_CONFIG:
-  case CommandId::GET_INFO:
-  case CommandId::LIGHT_SET:
-  case CommandId::LIGHT_FADE_TO:
-  case CommandId::LIGHT_FADE_FROM_TO:
-    return true;
-  default:
-    return IsResponse(id);
+    case CommandId::PING:
+    case CommandId::GET_STATE:
+    case CommandId::GET_CONFIG:
+    case CommandId::GET_INFO:
+    case CommandId::LIGHT_SET:
+    case CommandId::LIGHT_FADE_TO:
+    case CommandId::LIGHT_FADE_FROM_TO:
+      return true;
+    default:
+      return IsResponse(id);
   }
 }
 
@@ -56,11 +56,13 @@ struct HeaderDescriptor {
   std::uint8_t group_id{};
   CommandId command_id{};
 
-  constexpr bool operator==(const HeaderDescriptor &) const = default;
+  constexpr bool operator==(const HeaderDescriptor&) const = default;
 };
 
-constexpr void EncodeHeader(std::span<std::uint8_t, kHeaderLength> header,
-                            const HeaderDescriptor &descriptor) noexcept {
+constexpr void EncodeHeader(
+  std::span<std::uint8_t, kHeaderLength> header,
+  const HeaderDescriptor& descriptor
+) noexcept {
   assert(IsKnownCommand(descriptor.command_id));
   assert(!IsResponse(descriptor.command_id) || descriptor.group_id == kNoGroup);
 
@@ -69,20 +71,23 @@ constexpr void EncodeHeader(std::span<std::uint8_t, kHeaderLength> header,
   header[3] = std::to_underlying(descriptor.command_id);
 }
 
-[[nodiscard]] constexpr Header
-EncodeHeader(const HeaderDescriptor &descriptor) noexcept {
+[[nodiscard]] constexpr Header EncodeHeader(
+  const HeaderDescriptor& descriptor
+) noexcept {
   Header header{};
   EncodeHeader(header, descriptor);
   return header;
 }
 
-[[nodiscard]] constexpr std::uint8_t
-ExtractGroupId(std::span<const std::uint8_t, kHeaderLength> header) noexcept {
+[[nodiscard]] constexpr std::uint8_t ExtractGroupId(
+  std::span<const std::uint8_t, kHeaderLength> header
+) noexcept {
   return header[2];
 }
 
-[[nodiscard]] constexpr std::optional<HeaderDescriptor>
-DecodeHeader(std::span<const std::uint8_t, kHeaderLength> header) noexcept {
+[[nodiscard]] constexpr std::optional<HeaderDescriptor> DecodeHeader(
+  std::span<const std::uint8_t, kHeaderLength> header
+) noexcept {
   const auto id{static_cast<CommandId>(header[3])};
   const auto group{ExtractGroupId(header)};
   if (!IsKnownCommand(id) || (IsResponse(id) && group != kNoGroup)) {
@@ -90,9 +95,9 @@ DecodeHeader(std::span<const std::uint8_t, kHeaderLength> header) noexcept {
   }
 
   return HeaderDescriptor{
-      .packet_id = ReadUint16LE(header, 0),
-      .group_id = group,
-      .command_id = id,
+    .packet_id = ReadUint16LE(header, 0),
+    .group_id = group,
+    .command_id = id,
   };
 }
 
@@ -106,4 +111,4 @@ static_assert([] {
 static_assert(!DecodeHeader(Header{0, 0, 0, 0xFF}));
 static_assert(!DecodeHeader(Header{0, 0, 1, 0xF0}));
 
-} // namespace protocol
+}  // namespace protocol

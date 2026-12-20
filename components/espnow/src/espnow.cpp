@@ -36,9 +36,12 @@ void InitEspNow() {
   ESP_ERROR_CHECK(esp_now_add_peer(&peer));
 }
 
-bool CopyReceivedPacket(const esp_now_recv_info_t *info,
-                        const std::uint8_t *data, int len,
-                        ReceivedPacket &packet) noexcept {
+bool CopyReceivedPacket(
+  const esp_now_recv_info_t* info,
+  const std::uint8_t* data,
+  int len,
+  ReceivedPacket& packet
+) noexcept {
   if (!info || !data || !info->src_addr || !info->des_addr) {
     return false;
   }
@@ -55,10 +58,11 @@ bool CopyReceivedPacket(const esp_now_recv_info_t *info,
   return true;
 }
 
-esp_err_t SendAndWait(MacAddressView destination,
-                      PayloadView payload) noexcept {
+esp_err_t
+SendAndWait(MacAddressView destination, PayloadView payload) noexcept {
   const auto result{
-      esp_now_send(destination.data(), payload.data(), payload.size())};
+    esp_now_send(destination.data(), payload.data(), payload.size())
+  };
 
   if (result != ESP_OK) {
     return result;
@@ -72,4 +76,4 @@ esp_err_t SendAndWait(MacAddressView destination,
 
   return status == ESP_NOW_SEND_SUCCESS ? ESP_OK : ESP_FAIL;
 }
-} // namespace espnow
+}  // namespace espnow

@@ -11,7 +11,7 @@ namespace esp_raii {
 template <typename T, UBaseType_t N>
   requires(std::is_trivially_copyable_v<T> && N > 0)
 class Queue {
-public:
+ public:
   Queue() noexcept = default;
 
   void Init() noexcept {
@@ -32,14 +32,14 @@ public:
     }
   }
 
-  Queue(const Queue &) = delete;
-  Queue &operator=(const Queue &) = delete;
+  Queue(const Queue&) = delete;
+  Queue& operator=(const Queue&) = delete;
 
-  Queue(Queue &&) = delete;
-  Queue &operator=(Queue &&) = delete;
+  Queue(Queue&&) = delete;
+  Queue& operator=(Queue&&) = delete;
 
-  [[nodiscard]] bool Send(const T &item,
-                          TickType_t timeout = 0) const noexcept {
+  [[nodiscard]] bool
+  Send(const T& item, TickType_t timeout = 0) const noexcept {
     if (!handle_) {
       return false;
     }
@@ -47,15 +47,15 @@ public:
   }
 
   [[nodiscard]] bool
-  Receive(T &item, TickType_t timeout = portMAX_DELAY) const noexcept {
+  Receive(T& item, TickType_t timeout = portMAX_DELAY) const noexcept {
     if (!handle_) {
       return false;
     }
     return xQueueReceive(handle_, &item, timeout) == pdTRUE;
   }
 
-private:
+ private:
   QueueHandle_t handle_{nullptr};
 };
 
-} // namespace esp_raii
+}  // namespace esp_raii

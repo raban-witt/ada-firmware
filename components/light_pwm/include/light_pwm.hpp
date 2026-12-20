@@ -27,16 +27,20 @@ inline constexpr auto kTimerConfig{[] {
   return config;
 }()};
 
-inline constexpr std::uint32_t kMaxDuty{(1u << kTimerConfig.duty_resolution) -
-                                        1u};
-
-inline constexpr std::array kChannels{
-    LEDC_CHANNEL_0, LEDC_CHANNEL_1, LEDC_CHANNEL_2,
-    LEDC_CHANNEL_3, LEDC_CHANNEL_4,
+inline constexpr std::uint32_t kMaxDuty{
+  (1u << kTimerConfig.duty_resolution) - 1u
 };
 
-constexpr std::uint32_t Duty(light::Intensity value,
-                             light::Intensity brightness) noexcept {
+inline constexpr std::array kChannels{
+  LEDC_CHANNEL_0,
+  LEDC_CHANNEL_1,
+  LEDC_CHANNEL_2,
+  LEDC_CHANNEL_3,
+  LEDC_CHANNEL_4,
+};
+
+constexpr std::uint32_t
+Duty(light::Intensity value, light::Intensity brightness) noexcept {
   constexpr std::uint32_t max{light::kMaxIntensity};
 
   const auto scaled{(std::uint32_t{value} * brightness + max / 2) / max};
@@ -44,8 +48,8 @@ constexpr std::uint32_t Duty(light::Intensity value,
   return (scaled * kMaxDuty + max / 2) / max;
 }
 
-constexpr std::uint32_t ColdDuty(std::uint32_t white,
-                                 light::Kelvin temperature) noexcept {
+constexpr std::uint32_t
+ColdDuty(std::uint32_t white, light::Kelvin temperature) noexcept {
   constexpr std::uint32_t warm{3000};
   constexpr std::uint32_t cold{6500};
   constexpr auto range{cold - warm};
@@ -55,7 +59,7 @@ constexpr std::uint32_t ColdDuty(std::uint32_t white,
   return (white * (kelvin - warm) + range / 2) / range;
 }
 
-} // namespace detail
+}  // namespace detail
 
 struct RgbwPins {
   gpio_num_t red;
@@ -75,8 +79,9 @@ struct RgbCctPins {
 template <typename T>
 concept Pins = std::same_as<T, RgbwPins> || std::same_as<T, RgbCctPins>;
 
-template <Pins auto pins> class Driver {
-public:
+template <Pins auto pins>
+class Driver {
+ public:
   Driver() = delete;
 
   [[nodiscard]] static esp_err_t Init() noexcept {
@@ -104,12 +109,12 @@ public:
     return ESP_OK;
   }
 
-  [[nodiscard]] static esp_err_t Write(const light::State &state) noexcept {
+  [[nodiscard]] static esp_err_t Write(const light::State& state) noexcept {
     std::array<std::uint32_t, kOutputs.size()> duties{
-        detail::Duty(state.red, state.brightness),
-        detail::Duty(state.green, state.brightness),
-        detail::Duty(state.blue, state.brightness),
-        detail::Duty(state.white, state.brightness),
+      detail::Duty(state.red, state.brightness),
+      detail::Duty(state.green, state.brightness),
+      detail::Duty(state.blue, state.brightness),
+      detail::Duty(state.white, state.brightness),
     };
 
     if constexpr (requires { pins.cold_white; }) {
@@ -151,18 +156,22 @@ public:
     return ESP_OK;
   }
 
-private:
+ private:
   static constexpr auto kOutputs{[] {
     if constexpr (requires { pins.cold_white; }) {
       return std::array{
-          pins.red, pins.green, pins.blue, pins.warm_white, pins.cold_white,
+        pins.red,
+        pins.green,
+        pins.blue,
+        pins.warm_white,
+        pins.cold_white,
       };
     } else {
       return std::array{
-          pins.red,
-          pins.green,
-          pins.blue,
-          pins.white,
+        pins.red,
+        pins.green,
+        pins.blue,
+        pins.white,
       };
     }
   }()};
@@ -170,4 +179,4 @@ private:
   inline static std::array<std::uint32_t, kOutputs.size()> previous_duties_{};
 };
 
-} // namespace light_pwm
+}  // namespace light_pwm
