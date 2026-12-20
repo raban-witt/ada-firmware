@@ -1,5 +1,6 @@
 #include "espnow.hpp"
 #include "groups.hpp"
+#include "light/engine.hpp"
 #include "light/state.hpp"
 #include "light_pwm.hpp"
 #include "maintenance.hpp"
@@ -18,6 +19,7 @@
 #include <esp_log.h>
 #include <esp_netif.h>
 #include <esp_now.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
@@ -105,8 +107,8 @@ void SendResponse(espnow::MacAddressView source, protocol::PacketId id,
   }
 }
 
-void ProcessReceivedPacket(const espnow::ReceivedPacket &packet,
-                           light::State &state) {
+void ProcessReceivedPacket(light::Engine &engine,
+                           const espnow::ReceivedPacket &packet) {
   using protocol::CommandId;
 
   const auto bytes{packet.payload()};
@@ -141,7 +143,9 @@ void ProcessReceivedPacket(const espnow::ReceivedPacket &packet,
       return;
     }
 
-    state.Apply(command->mask, command->state);
+    engine.Set(command->mask, command->state);
+
+    const auto state{engine.StateAt(esp_timer_get_time())};
 
     if (const auto result{LightDriver::Write(state)}; result != ESP_OK) {
       ESP_LOGE(kTag, "PWM update failed: %s", esp_err_to_name(result));
@@ -172,14 +176,14 @@ void ProcessReceivedPacket(const espnow::ReceivedPacket &packet,
 
 void ApplicationTask(void *) {
   espnow::ReceivedPacket packet{};
-  light::State state{};
+  light::Engine engine{};
 
   while (true) {
     if (!rx_queue.Receive(packet)) {
       continue;
     }
 
-    ProcessReceivedPacket(packet, state);
+    ProcessReceivedPacket(engine, packet);
   }
 }
 

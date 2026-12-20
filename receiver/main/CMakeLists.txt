@@ -2,9 +2,11 @@ idf_component_register(
     SRCS
         "src/main.cpp"
     PRIV_REQUIRES
+        animation
         light
         light_pwm
         groups
+        esp_timer
         esp_raii
         maintenance
         ota
