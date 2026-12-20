@@ -2,6 +2,8 @@ idf_component_register(
     SRCS
         "src/main.cpp"
     PRIV_REQUIRES
+        light
+        light_pwm
         groups
         esp_raii
         maintenance

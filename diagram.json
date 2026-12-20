@@ -44,9 +44,21 @@
       "top": 130,
       "left": 560,
       "attrs": { "color": "white", "label": "W" }
+    },
+    {
+      "type": "wokwi-logic-analyzer",
+      "id": "logic",
+      "top": 220,
+      "left": 555,
+      "attrs": { "channelNames": "Red,Green,Blue,White,D4,D5,D6,D7" }
     }
   ],
   "connections": [
+    ["esp_lamp:4", "logic:D0", "red", ["h0"]],
+    ["esp_lamp:5", "logic:D1", "green", ["h0"]],
+    ["esp_lamp:6", "logic:D2", "blue", ["h0"]],
+    ["esp_lamp:7", "logic:D3", "white", ["h0"]],
+    ["logic:GND", "esp_lamp:GND.1", "black", ["h0"]],
     ["esp_lamp:4", "led_r:A", "red", ["h0"]],
     ["led_r:C", "esp_lamp:GND.1", "black", ["h0"]],
 

@@ -2,10 +2,10 @@
 #include "protocol.hpp"
 #include "queue.hpp"
 
-#include <cassert>
 #include <cstdint>
 #include <cstdlib>
 #include <span>
+#include <utility>
 
 #include <esp_err.h>
 #include <esp_log.h>
@@ -17,77 +17,114 @@
 #include <nvs_flash.h>
 
 namespace {
+
 constexpr char kTag[]{"Controller"};
 
-TaskHandle_t send_task{nullptr};
+constexpr protocol::PacketId kPingId{0xABCD};
+constexpr protocol::PacketId kLightSetId{0xABCE};
 
-enum class EventType : std::uint8_t {
-  RECEIVED_PACKET,
+constexpr protocol::LightSet kTestLight{
+    .mask = light::Parameter::All,
+    .state =
+        {
+            .red = 65535,
+            .green = 0,
+            .blue = 0,
+            .white = 0,
+            .temperature = 3000,
+            .brightness = 8192,
+        },
 };
 
-struct Event {
-  EventType type{};
-  espnow::ReceivedPacket packet{};
+constexpr UBaseType_t kRxDepth{8};
+
+TaskHandle_t application_task{nullptr};
+esp_raii::Queue<espnow::ReceivedPacket, kRxDepth> rx_queue;
+
+enum class Event : std::uint32_t {
+  RxReady = 1u << 0,
+  TxSuccess = 1u << 1,
+  TxFailed = 1u << 2,
+  RxOverflow = 1u << 3,
 };
 
-esp_raii::Queue<Event, 8> event_queue;
-esp_raii::Queue<espnow::OutgoingPacket, 8> tx_queue;
+void Notify(Event event) noexcept {
+  xTaskNotify(application_task, std::to_underlying(event), eSetBits);
+}
+
+[[nodiscard]] constexpr bool HasEvent(std::uint32_t events,
+                                      Event event) noexcept {
+  return (events & std::to_underlying(event)) != 0;
+}
 
 void HandleSentPacket(const esp_now_send_info_t *,
                       esp_now_send_status_t status) noexcept {
-  [[maybe_unused]] const auto result{
-      xTaskNotify(send_task, static_cast<std::uint32_t>(status),
-                  eSetValueWithoutOverwrite)};
-
-  assert(result == pdPASS);
-}
-
-void SendTask(void *) {
-  espnow::OutgoingPacket packet{};
-
-  while (true) {
-    if (!tx_queue.Receive(packet)) {
-      continue;
-    }
-
-    assert(packet.size > 0 && packet.size <= packet.data.size());
-
-    const auto result{
-        espnow::SendAndWait(packet.destination, packet.payload())};
-
-    if (result != ESP_OK) {
-      // TODO: Implement retry policy.
-      ESP_LOGE(kTag, "Send failed: %s", esp_err_to_name(result));
-    }
-  }
+  Notify(status == ESP_NOW_SEND_SUCCESS ? Event::TxSuccess : Event::TxFailed);
 }
 
 void HandleReceivedPacket(const esp_now_recv_info_t *info,
                           const std::uint8_t *data, int len) noexcept {
-  Event event{
-      .type = EventType::RECEIVED_PACKET,
-  };
+  espnow::ReceivedPacket packet{};
 
-  if (!espnow::CopyReceivedPacket(info, data, len, event.packet)) {
+  if (!espnow::CopyReceivedPacket(info, data, len, packet)) {
     return;
   }
 
-  [[maybe_unused]] const bool sent{event_queue.Send(event)};
-  assert(sent);
+  Notify(rx_queue.Send(packet, 0) ? Event::RxReady : Event::RxOverflow);
 }
 
-constexpr protocol::PacketId kPingId{0xABCD};
+// Only ApplicationTask accesses this object. Callbacks just set event bits.
+class Sender {
+public:
+  template <protocol::Command T>
+  [[nodiscard]] esp_err_t Broadcast(protocol::PacketId id, std::uint8_t group,
+                                    const T &command) noexcept {
+    if (pending_) {
+      return ESP_ERR_INVALID_STATE;
+    }
+
+    packet_.size = protocol::EncodePacket(packet_.data, id, group, command);
+
+    const auto result{esp_now_send(packet_.destination.data(),
+                                   packet_.data.data(), packet_.size)};
+
+    pending_ = (result == ESP_OK);
+
+    return result;
+  }
+
+  void Complete(bool success) noexcept {
+    if (!pending_) {
+      ESP_LOGW(kTag, "Unexpected send callback");
+      return;
+    }
+
+    pending_ = false;
+
+    if (!success) {
+      ESP_LOGW(kTag, "ESP-NOW transmission failed");
+    }
+  }
+
+  [[nodiscard]] bool pending() const noexcept { return pending_; }
+
+private:
+  espnow::OutgoingPacket packet_{.destination = espnow::kBroadcastMac};
+  bool pending_{false};
+};
 
 void ProcessReceivedPacket(const espnow::ReceivedPacket &packet) {
   const auto bytes{packet.payload()};
+
   if (bytes.size() != protocol::kHeaderLength) {
     return;
   }
 
   const auto header{
       protocol::DecodeHeader(bytes.first<protocol::kHeaderLength>())};
-  if (!header || header->packet_id != kPingId ||
-      !protocol::IsResponse(header->command_id)) {
+
+  if (!header || !protocol::IsResponse(header->command_id) ||
+      (header->packet_id != kPingId && header->packet_id != kLightSetId)) {
     return;
   }
 
@@ -97,29 +134,59 @@ void ProcessReceivedPacket(const espnow::ReceivedPacket &packet) {
 }
 
 void ApplicationTask(void *) {
+  Sender sender;
+  espnow::ReceivedPacket received{};
+
+  application_task = xTaskGetCurrentTaskHandle();
+
+  ESP_ERROR_CHECK(esp_now_register_send_cb(HandleSentPacket));
+  ESP_ERROR_CHECK(esp_now_register_recv_cb(HandleReceivedPacket));
+
   vTaskDelay(pdMS_TO_TICKS(500));
 
-  Event event{};
+  const auto result{
+      sender.Broadcast(kPingId, protocol::kNoGroup, protocol::Ping{})};
 
-  espnow::OutgoingPacket packet{
-      .destination = espnow::kBroadcastMac,
-  };
+  if (result != ESP_OK) {
+    ESP_LOGE(kTag, "Cannot start PING: %s", esp_err_to_name(result));
+  }
 
-  packet.size = protocol::EncodePacket(packet.data, kPingId, protocol::kNoGroup,
-                                       protocol::Ping{});
-
-  [[maybe_unused]] const bool sent{tx_queue.Send(packet)};
-  assert(sent);
+  bool send_test_light{result == ESP_OK};
 
   while (true) {
-    if (!event_queue.Receive(event)) {
+    std::uint32_t events{};
+
+    if (xTaskNotifyWait(0, UINT32_MAX, &events, portMAX_DELAY) != pdTRUE) {
       continue;
     }
 
-    switch (event.type) {
-    case EventType::RECEIVED_PACKET:
-      ProcessReceivedPacket(event.packet);
-      break;
+    const bool failed{HasEvent(events, Event::TxFailed)};
+
+    if (failed || HasEvent(events, Event::TxSuccess)) {
+      sender.Complete(!failed);
+
+      if (std::exchange(send_test_light, false) && !failed) {
+        const auto status{
+            sender.Broadcast(kLightSetId, protocol::kNoGroup, kTestLight)};
+
+        if (status != ESP_OK) {
+          ESP_LOGE(kTag, "Cannot start LIGHT_SET: %s", esp_err_to_name(status));
+        } else {
+          ESP_LOGI(kTag, "LIGHT_SET submitted (ID: %u)",
+                   static_cast<unsigned>(kLightSetId));
+        }
+      }
+    }
+
+    if (HasEvent(events, Event::RxOverflow)) {
+      ESP_LOGW(kTag, "RX queue full, dropped one or more packets");
+    }
+
+    if (HasEvent(events, Event::RxReady)) {
+      for (UBaseType_t i{}; i < kRxDepth && rx_queue.Receive(received, 0);
+           ++i) {
+        ProcessReceivedPacket(received);
+      }
     }
   }
 }
@@ -135,16 +202,7 @@ extern "C" void app_main() {
   espnow::InitWifi();
   espnow::InitEspNow();
 
-  event_queue.Init();
-  tx_queue.Init();
-
-  if (xTaskCreatePinnedToCore(SendTask, "SendTask", 4096, nullptr, 5,
-                              &send_task, 0) != pdPASS) {
-    std::abort();
-  }
-
-  ESP_ERROR_CHECK(esp_now_register_send_cb(HandleSentPacket));
-  ESP_ERROR_CHECK(esp_now_register_recv_cb(HandleReceivedPacket));
+  rx_queue.Init();
 
   if (xTaskCreatePinnedToCore(ApplicationTask, "ApplicationTask", 4096, nullptr,
                               6, nullptr, 1) != pdPASS) {

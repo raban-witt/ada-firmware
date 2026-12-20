@@ -1,12 +1,13 @@
 #include "espnow.hpp"
 #include "groups.hpp"
+#include "light/state.hpp"
+#include "light_pwm.hpp"
 #include "maintenance.hpp"
 #include "ota.hpp"
 #include "protocol.hpp"
 #include "queue.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
@@ -25,11 +26,19 @@
 namespace {
 constexpr char kTag[]{"Receiver"};
 
+using LightDriver = light_pwm::Driver<light_pwm::RgbwPins{
+    .red = GPIO_NUM_4,
+    .green = GPIO_NUM_5,
+    .blue = GPIO_NUM_6,
+    .white = GPIO_NUM_7,
+}>;
+
 constexpr auto kPowerCycleWindow{pdMS_TO_TICKS(3000)};
 
 enum class MaintenanceReason {
   PowerCycle,
   StorageFailure,
+  HardwareFailure,
 };
 
 constexpr char kMaintenancePassword[]{"REPLACE_WITH_PASSWORD"};
@@ -59,8 +68,9 @@ void HandleReceivedPacket(const esp_now_recv_info_t *info,
     return;
   }
 
-  [[maybe_unused]] const bool sent{rx_queue.Send(packet)};
-  assert(sent);
+  if (!rx_queue.Send(packet)) {
+    return;
+  }
 }
 
 void HandleSentPacket(const esp_now_send_info_t *,
@@ -95,16 +105,19 @@ void SendResponse(espnow::MacAddressView source, protocol::PacketId id,
   }
 }
 
-void ProcessReceivedPacket(const espnow::ReceivedPacket &packet) {
+void ProcessReceivedPacket(const espnow::ReceivedPacket &packet,
+                           light::State &state) {
   using protocol::CommandId;
 
   const auto bytes{packet.payload()};
+
   if (bytes.size() < protocol::kHeaderLength) {
     return;
   }
 
   const auto header{
       protocol::DecodeHeader(bytes.first<protocol::kHeaderLength>())};
+
   if (!header) {
     return;
   }
@@ -122,13 +135,26 @@ void ProcessReceivedPacket(const espnow::ReceivedPacket &packet) {
 
   case CommandId::LIGHT_SET: {
     const auto command{protocol::LightSet::Decode(payload)};
+
     if (!command) {
       SendResponse(packet.source, id, CommandId::RESPONSE_INVALID_PAYLOAD);
       return;
     }
 
-    ESP_LOGI(kTag, "LIGHT SET received (id=%u, mask=0x%02X)",
-             static_cast<unsigned>(id), static_cast<unsigned>(command->mask));
+    state.Apply(command->mask, command->state);
+
+    if (const auto result{LightDriver::Write(state)}; result != ESP_OK) {
+      ESP_LOGE(kTag, "PWM update failed: %s", esp_err_to_name(result));
+      return;
+    }
+
+    ESP_LOGI(
+        kTag, "R=%u G=%u B=%u W=%u T=%u K BRI=%u",
+        static_cast<unsigned>(state.red), static_cast<unsigned>(state.green),
+        static_cast<unsigned>(state.blue), static_cast<unsigned>(state.white),
+        static_cast<unsigned>(state.temperature),
+        static_cast<unsigned>(state.brightness));
+
     break;
   }
 
@@ -146,13 +172,14 @@ void ProcessReceivedPacket(const espnow::ReceivedPacket &packet) {
 
 void ApplicationTask(void *) {
   espnow::ReceivedPacket packet{};
+  light::State state{};
 
   while (true) {
     if (!rx_queue.Receive(packet)) {
       continue;
     }
 
-    ProcessReceivedPacket(packet);
+    ProcessReceivedPacket(packet, state);
   }
 }
 
@@ -180,30 +207,22 @@ void StartNormalOperation() {
   ESP_ERROR_CHECK(ota::ConfirmFirmware());
 }
 
-void StartMaintenance(MaintenanceReason reason) {
-  ESP_LOGI(kTag, "Starting maintenance mode");
+std::optional<MaintenanceReason> InitializeReceiver() {
+  const auto pwm_result{LightDriver::Init()};
 
-  if (const auto result{maintenance::Start(kMaintenancePassword)};
-      result != ESP_OK) {
-    ESP_LOGE(kTag, "Maintenance startup failed: %s", esp_err_to_name(result));
-    return;
+  if (pwm_result != ESP_OK) {
+    ESP_LOGE(kTag, "PWM initialization failed: %s",
+             esp_err_to_name(pwm_result));
   }
 
-  if (reason == MaintenanceReason::StorageFailure) {
-    ESP_LOGW(kTag, "Skipping firmware confirmation");
-    return;
-  }
-
-  if (const auto result{ota::ConfirmFirmware()}; result != ESP_OK) {
-    ESP_LOGE(kTag, "Firmware confirmation failed: %s", esp_err_to_name(result));
-  }
-}
-
-std::optional<MaintenanceReason> DetermineMaintenanceReason() {
   if (const auto result{nvs_flash_init()}; result != ESP_OK) {
     ESP_LOGE(kTag, "NVS initialization failed: %s", esp_err_to_name(result));
 
     return MaintenanceReason::StorageFailure;
+  }
+
+  if (pwm_result != ESP_OK) {
+    return MaintenanceReason::HardwareFailure;
   }
 
   const auto result{maintenance::RegisterPowerCycle()};
@@ -222,6 +241,25 @@ std::optional<MaintenanceReason> DetermineMaintenanceReason() {
   return std::nullopt;
 }
 
+void StartMaintenance(MaintenanceReason reason) {
+  ESP_LOGI(kTag, "Starting maintenance mode");
+
+  if (const auto result{maintenance::Start(kMaintenancePassword)};
+      result != ESP_OK) {
+    ESP_LOGE(kTag, "Maintenance startup failed: %s", esp_err_to_name(result));
+    return;
+  }
+
+  if (reason != MaintenanceReason::PowerCycle) {
+    ESP_LOGW(kTag, "Skipping firmware confirmation");
+    return;
+  }
+
+  if (const auto result{ota::ConfirmFirmware()}; result != ESP_OK) {
+    ESP_LOGE(kTag, "Firmware confirmation failed: %s", esp_err_to_name(result));
+  }
+}
+
 } // namespace
 
 extern "C" void app_main() {
@@ -229,8 +267,8 @@ extern "C" void app_main() {
 
   ESP_LOGI(kTag, "Application starting");
 
-  if (const auto reason{DetermineMaintenanceReason()}) {
-    StartMaintenance(*reason);
+  if (const auto maintenance_reason{InitializeReceiver()}) {
+    StartMaintenance(*maintenance_reason);
     return;
   }
 
