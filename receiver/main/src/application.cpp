@@ -10,15 +10,13 @@
 #include <esp_log.h>
 #include <esp_netif.h>
 #include <esp_now.h>
-#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
 
 #include "espnow.hpp"
 #include "groups.hpp"
-#include "light/engine.hpp"
-#include "light_pwm.hpp"
+#include "output.hpp"
 #include "protocol.hpp"
 #include "queue.hpp"
 
@@ -26,13 +24,6 @@ namespace application {
 namespace {
 
 constexpr char kTag[]{"Application"};
-
-using LightDriver = light_pwm::Driver<light_pwm::RgbwPins{
-  .red = GPIO_NUM_4,
-  .green = GPIO_NUM_5,
-  .blue = GPIO_NUM_6,
-  .white = GPIO_NUM_7,
-}>;
 
 groups::Membership membership;
 
@@ -135,10 +126,7 @@ void SendResponse(
   }
 }
 
-void ProcessReceivedPacket(
-  light::Engine& engine,
-  const espnow::ReceivedPacket& packet
-) {
+void ProcessReceivedPacket(const espnow::ReceivedPacket& packet) {
   using protocol::CommandId;
 
   const auto bytes{packet.payload()};
@@ -176,25 +164,10 @@ void ProcessReceivedPacket(
         return;
       }
 
-      engine.Set(command->mask, command->state);
-
-      const auto state{engine.StateAt(esp_timer_get_time())};
-
-      if (const auto result{LightDriver::Write(state)}; result != ESP_OK) {
-        ESP_LOGE(kTag, "PWM update failed: %s", esp_err_to_name(result));
+      if (const auto result{output::Set(*command)}; result != ESP_OK) {
+        ESP_LOGE(kTag, "Light output failed: %s", esp_err_to_name(result));
         return;
       }
-
-      ESP_LOGI(
-        kTag,
-        "R=%u G=%u B=%u W=%u T=%u K BRI=%u",
-        static_cast<unsigned>(state.red),
-        static_cast<unsigned>(state.green),
-        static_cast<unsigned>(state.blue),
-        static_cast<unsigned>(state.white),
-        static_cast<unsigned>(state.temperature),
-        static_cast<unsigned>(state.brightness)
-      );
 
       break;
     }
@@ -216,7 +189,6 @@ void ApplicationTask(void*) {
   constexpr auto report_interval{pdMS_TO_TICKS(1000)};
 
   espnow::ReceivedPacket packet{};
-  light::Engine engine{};
 
   std::uint32_t reported_overflows{};
   auto last_report{xTaskGetTickCount() - report_interval};
@@ -244,15 +216,11 @@ void ApplicationTask(void*) {
       }
     }
 
-    ProcessReceivedPacket(engine, packet);
+    ProcessReceivedPacket(packet);
   }
 }
 
 }  // namespace
-
-esp_err_t InitPwm() {
-  return LightDriver::Init();
-}
 
 void Start() {
   ESP_ERROR_CHECK(membership.Load());

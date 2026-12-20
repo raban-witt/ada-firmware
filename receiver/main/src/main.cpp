@@ -9,6 +9,7 @@
 #include "application.hpp"
 #include "maintenance.hpp"
 #include "ota.hpp"
+#include "output.hpp"
 
 namespace {
 
@@ -31,13 +32,13 @@ void StartNormalOperation() {
 }
 
 [[nodiscard]] std::optional<MaintenanceReason> InitializeReceiver() {
-  const auto pwm_result{application::InitPwm()};
+  const auto output_result{output::Init()};
 
-  if (pwm_result != ESP_OK) {
+  if (output_result != ESP_OK) {
     ESP_LOGE(
       kTag,
-      "PWM initialization failed: %s",
-      esp_err_to_name(pwm_result)
+      "Output initialization failed: %s",
+      esp_err_to_name(output_result)
     );
   }
 
@@ -47,7 +48,7 @@ void StartNormalOperation() {
     return MaintenanceReason::StorageFailure;
   }
 
-  if (pwm_result != ESP_OK) {
+  if (output_result != ESP_OK) {
     return MaintenanceReason::HardwareFailure;
   }
 
