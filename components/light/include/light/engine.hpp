@@ -55,7 +55,7 @@ class Engine {
     return state;
   }
 
-  [[nodiscard]] constexpr bool is_animating(
+  [[nodiscard]] constexpr bool IsAnimating(
     animation::Timestamp now
   ) const noexcept {
     return std::ranges::any_of(fades_, [now](const auto& fade) {

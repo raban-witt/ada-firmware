@@ -13,7 +13,7 @@ class Membership {
   void Remove(std::uint8_t group_id) noexcept;
   void Clear() noexcept;
 
-  [[nodiscard]] bool contains(std::uint8_t group_id) const noexcept;
+  [[nodiscard]] bool Contains(std::uint8_t group_id) const noexcept;
 
   [[nodiscard]] esp_err_t Load();
   [[nodiscard]] esp_err_t Save() const;

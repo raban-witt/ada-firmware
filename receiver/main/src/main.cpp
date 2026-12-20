@@ -66,7 +66,7 @@ void HandleReceivedPacket(
     }
   )};
 
-  if (group_id != protocol::kNoGroup && !membership.contains(group_id)) {
+  if (group_id != protocol::kNoGroup && !membership.Contains(group_id)) {
     return;
   }
 

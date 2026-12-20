@@ -41,7 +41,7 @@ void Membership::Clear() noexcept {
   data_.fill(0);
 }
 
-bool Membership::contains(std::uint8_t group_id) const noexcept {
+bool Membership::Contains(std::uint8_t group_id) const noexcept {
   if (group_id == 0) {
     return false;
   }
