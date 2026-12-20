@@ -11,9 +11,9 @@
 namespace maintenance {
 namespace {
 
-constexpr auto kTag{"PowerCycle"};
-constexpr auto kNamespace{"maintenance"};
-constexpr auto kKey{"power_cycles"};
+constexpr char kTag[]{"PowerCycle"};
+constexpr char kNamespace[]{"maintenance"};
+constexpr char kKey[]{"power_cycles"};
 
 constexpr std::uint8_t kRequiredPowerCycles{5};
 
