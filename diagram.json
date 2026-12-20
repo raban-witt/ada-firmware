@@ -5,16 +5,16 @@
   "parts": [
     {
       "type": "board-esp32-s3-devkitc-1",
-      "id": "esp_sender",
+      "id": "esp_lamp",
       "top": 0,
-      "left": 0,
+      "left": 320,
       "attrs": {}
     },
     {
       "type": "board-esp32-s3-devkitc-1",
-      "id": "esp_lamp",
+      "id": "esp_sender",
       "top": 0,
-      "left": 320,
+      "left": 0,
       "attrs": {}
     },
     {
@@ -70,8 +70,8 @@
 
     ["esp_lamp:7", "led_w:A", "white", ["h0"]],
     ["led_w:C", "esp_lamp:GND.1", "black", ["h0"]],
-    ["esp_sender:TX", "$serialMonitor:RX", "", []],
-    ["esp_sender:RX", "$serialMonitor:TX", "", []]
+    ["esp_lamp:TX", "$serialMonitor:RX", "", []],
+    ["esp_lamp:RX", "$serialMonitor:TX", "", []]
   ],
   "serialMonitor": {
     "display": "terminal",
