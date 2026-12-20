@@ -99,6 +99,8 @@ public:
       }
     }
 
+    previous_duties_.fill(0);
+
     return ESP_OK;
   }
 
