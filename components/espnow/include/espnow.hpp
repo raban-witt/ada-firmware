@@ -29,16 +29,6 @@ struct ReceivedPacket {
   }
 };
 
-struct OutgoingPacket {
-  MacAddress destination{};
-  std::array<std::uint8_t, kMaxPayloadSize> data{};
-  std::size_t size{};
-
-  [[nodiscard]] PayloadView payload() const noexcept {
-    return {data.data(), size};
-  }
-};
-
 void InitWifi();
 void InitEspNow();
 

@@ -2,6 +2,7 @@
 #include "protocol.hpp"
 #include "queue.hpp"
 
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <span>
@@ -83,10 +84,10 @@ public:
       return ESP_ERR_INVALID_STATE;
     }
 
-    packet_.size = protocol::EncodePacket(packet_.data, id, group, command);
+    const auto size{protocol::EncodePacket(buffer_, id, group, command)};
 
-    const auto result{esp_now_send(packet_.destination.data(),
-                                   packet_.data.data(), packet_.size)};
+    const auto result{
+        esp_now_send(espnow::kBroadcastMac.data(), buffer_.data(), size)};
 
     pending_ = (result == ESP_OK);
 
@@ -106,10 +107,8 @@ public:
     }
   }
 
-  [[nodiscard]] bool pending() const noexcept { return pending_; }
-
 private:
-  espnow::OutgoingPacket packet_{.destination = espnow::kBroadcastMac};
+  std::array<std::uint8_t, espnow::kMaxPayloadSize> buffer_{};
   bool pending_{false};
 };
 
