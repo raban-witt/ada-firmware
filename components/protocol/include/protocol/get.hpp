@@ -11,7 +11,7 @@
 namespace protocol {
 
 struct Ping {
-  static constexpr auto kCommandId{CommandId::PING};
+  static constexpr auto kCommandId{CommandId::Ping};
   static constexpr std::size_t kPayloadLength{0};
   using Payload = std::array<std::uint8_t, kPayloadLength>;
 

@@ -18,33 +18,32 @@ inline constexpr std::size_t kHeaderLength{4};
 using Header = std::array<std::uint8_t, kHeaderLength>;
 
 enum class CommandId : std::uint8_t {
-  PING = 0x00,
-  GET_STATE = 0x01,
-  GET_CONFIG = 0x02,
-  GET_INFO = 0x03,
-  LIGHT_SET = 0x10,
-  LIGHT_FADE_TO = 0x11,
-  LIGHT_FADE_FROM_TO = 0x12,
-  RESPONSE_OK = 0xF0,
-  RESPONSE_UNSUPPORTED = 0xF1,
-  RESPONSE_INVALID_PAYLOAD = 0xF2,
+  Ping = 0x00,
+  GetState = 0x01,
+  GetConfig = 0x02,
+  GetInfo = 0x03,
+  LightSet = 0x10,
+  LightFadeTo = 0x11,
+  LightFadeFromTo = 0x12,
+  ResponseOk = 0xF0,
+  ResponseUnsupported = 0xF1,
+  ResponseInvalidPayload = 0xF2,
 };
 
 [[nodiscard]] constexpr bool IsResponse(CommandId id) noexcept {
-  return id == CommandId::RESPONSE_OK ||
-         id == CommandId::RESPONSE_UNSUPPORTED ||
-         id == CommandId::RESPONSE_INVALID_PAYLOAD;
+  return id == CommandId::ResponseOk || id == CommandId::ResponseUnsupported ||
+         id == CommandId::ResponseInvalidPayload;
 }
 
 [[nodiscard]] constexpr bool IsKnownCommand(CommandId id) noexcept {
   switch (id) {
-    case CommandId::PING:
-    case CommandId::GET_STATE:
-    case CommandId::GET_CONFIG:
-    case CommandId::GET_INFO:
-    case CommandId::LIGHT_SET:
-    case CommandId::LIGHT_FADE_TO:
-    case CommandId::LIGHT_FADE_FROM_TO:
+    case CommandId::Ping:
+    case CommandId::GetState:
+    case CommandId::GetConfig:
+    case CommandId::GetInfo:
+    case CommandId::LightSet:
+    case CommandId::LightFadeTo:
+    case CommandId::LightFadeFromTo:
       return true;
     default:
       return IsResponse(id);
@@ -102,7 +101,7 @@ constexpr void EncodeHeader(
 }
 
 static_assert([] {
-  constexpr HeaderDescriptor descriptor{0xABCD, 255, CommandId::LIGHT_SET};
+  constexpr HeaderDescriptor descriptor{0xABCD, 255, CommandId::LightSet};
   constexpr auto header{EncodeHeader(descriptor)};
   return header == Header{0xCD, 0xAB, 0xFF, 0x10} &&
          DecodeHeader(header) == descriptor;

@@ -16,7 +16,7 @@
 namespace protocol {
 
 struct LightSet {
-  static constexpr auto kCommandId{CommandId::LIGHT_SET};
+  static constexpr auto kCommandId{CommandId::LightSet};
   static constexpr std::size_t kPayloadLength{1 + kLightStateLength};
 
   using Payload = std::array<std::uint8_t, kPayloadLength>;

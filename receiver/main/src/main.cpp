@@ -144,20 +144,20 @@ void ProcessReceivedPacket(
   const auto id{header->packet_id};
 
   switch (header->command_id) {
-    case CommandId::PING:
+    case CommandId::Ping:
       SendResponse(
         packet.source,
         id,
-        protocol::Ping::Decode(payload) ? CommandId::RESPONSE_OK
-                                        : CommandId::RESPONSE_INVALID_PAYLOAD
+        protocol::Ping::Decode(payload) ? CommandId::ResponseOk
+                                        : CommandId::ResponseInvalidPayload
       );
       break;
 
-    case CommandId::LIGHT_SET: {
+    case CommandId::LightSet: {
       const auto command{protocol::LightSet::Decode(payload)};
 
       if (!command) {
-        SendResponse(packet.source, id, CommandId::RESPONSE_INVALID_PAYLOAD);
+        SendResponse(packet.source, id, CommandId::ResponseInvalidPayload);
         return;
       }
 
@@ -184,12 +184,12 @@ void ProcessReceivedPacket(
       break;
     }
 
-    case CommandId::GET_STATE:
-    case CommandId::GET_CONFIG:
-    case CommandId::GET_INFO:
-    case CommandId::LIGHT_FADE_TO:
-    case CommandId::LIGHT_FADE_FROM_TO:
-      SendResponse(packet.source, id, CommandId::RESPONSE_UNSUPPORTED);
+    case CommandId::GetState:
+    case CommandId::GetConfig:
+    case CommandId::GetInfo:
+    case CommandId::LightFadeTo:
+    case CommandId::LightFadeFromTo:
+      SendResponse(packet.source, id, CommandId::ResponseUnsupported);
       break;
 
     default:

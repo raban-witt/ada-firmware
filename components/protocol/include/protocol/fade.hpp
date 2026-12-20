@@ -19,7 +19,7 @@
 namespace protocol {
 
 struct LightFadeTo {
-  static constexpr auto kCommandId{CommandId::LIGHT_FADE_TO};
+  static constexpr auto kCommandId{CommandId::LightFadeTo};
   static constexpr std::size_t kDurationOffset{1 + kLightStateLength};
   static constexpr std::size_t kEasingOffset{kDurationOffset + 4};
   static constexpr std::size_t kPayloadLength{kEasingOffset + 1};
@@ -69,7 +69,7 @@ struct LightFadeTo {
 };
 
 struct LightFadeFromTo {
-  static constexpr auto kCommandId{CommandId::LIGHT_FADE_FROM_TO};
+  static constexpr auto kCommandId{CommandId::LightFadeFromTo};
   static constexpr std::size_t kPayloadLength{
     LightFadeTo::kPayloadLength + kLightStateLength
   };
