@@ -164,9 +164,8 @@ void ProcessReceivedPacket(const espnow::ReceivedPacket& packet) {
         return;
       }
 
-      if (const auto result{output::Set(*command)}; result != ESP_OK) {
-        ESP_LOGE(kTag, "Light output failed: %s", esp_err_to_name(result));
-        return;
+      if (!output::Submit(*command)) {
+        ESP_LOGW(kTag, "Output queue full, dropped LIGHT_SET");
       }
 
       break;

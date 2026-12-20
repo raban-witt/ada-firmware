@@ -26,6 +26,7 @@ enum class MaintenanceReason {
 void StartNormalOperation() {
   ESP_LOGI(kTag, "Starting normal operation");
 
+  output::Start();
   application::Start();
 
   ESP_ERROR_CHECK(ota::ConfirmFirmware());
