@@ -1,14 +1,14 @@
 #pragma once
 
-#include "animation/fade.hpp"
-#include "light/parameter.hpp"
-#include "light/state.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdint>
 #include <ranges>
+
+#include "animation/fade.hpp"
+#include "light/parameter.hpp"
+#include "light/state.hpp"
 
 namespace light {
 

@@ -1,7 +1,5 @@
 #pragma once
 
-#include "protocol/serialization.hpp"
-
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -9,6 +7,8 @@
 #include <optional>
 #include <span>
 #include <utility>
+
+#include "protocol/serialization.hpp"
 
 namespace protocol {
 

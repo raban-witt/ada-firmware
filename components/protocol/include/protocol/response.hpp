@@ -1,8 +1,8 @@
 #pragma once
 
-#include "protocol/header.hpp"
-
 #include <cassert>
+
+#include "protocol/header.hpp"
 
 namespace protocol {
 

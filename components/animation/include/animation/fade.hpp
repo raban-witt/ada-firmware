@@ -1,9 +1,9 @@
 #pragma once
 
+#include <cstdint>
+
 #include "animation/easing.hpp"
 #include "animation/interpolation.hpp"
-
-#include <cstdint>
 
 namespace animation {
 

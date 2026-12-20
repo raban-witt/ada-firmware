@@ -1,13 +1,3 @@
-#include "espnow.hpp"
-#include "groups.hpp"
-#include "light/engine.hpp"
-#include "light/state.hpp"
-#include "light_pwm.hpp"
-#include "maintenance.hpp"
-#include "ota.hpp"
-#include "protocol.hpp"
-#include "queue.hpp"
-
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -24,6 +14,16 @@
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
 #include <nvs_flash.h>
+
+#include "espnow.hpp"
+#include "groups.hpp"
+#include "light/engine.hpp"
+#include "light/state.hpp"
+#include "light_pwm.hpp"
+#include "maintenance.hpp"
+#include "ota.hpp"
+#include "protocol.hpp"
+#include "queue.hpp"
 
 namespace {
 constexpr char kTag[]{"Receiver"};

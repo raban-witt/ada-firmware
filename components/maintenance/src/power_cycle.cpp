@@ -1,12 +1,12 @@
-#include "maintenance.hpp"
-
 #include <cstdint>
 #include <expected>
 
-#include "esp_check.h"
-#include "esp_log.h"
-#include "esp_system.h"
-#include "nvs_handle.hpp"
+#include <esp_check.h>
+#include <esp_log.h>
+#include <esp_system.h>
+#include <nvs_handle.hpp>
+
+#include "maintenance.hpp"
 
 namespace maintenance {
 namespace {

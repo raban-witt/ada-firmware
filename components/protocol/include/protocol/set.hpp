@@ -1,10 +1,5 @@
 #pragma once
 
-#include "light/parameter.hpp"
-#include "light/state.hpp"
-#include "protocol/header.hpp"
-#include "protocol/light_state.hpp"
-
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -12,6 +7,11 @@
 #include <optional>
 #include <span>
 #include <utility>
+
+#include "light/parameter.hpp"
+#include "light/state.hpp"
+#include "protocol/header.hpp"
+#include "protocol/light_state.hpp"
 
 namespace protocol {
 

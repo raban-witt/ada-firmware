@@ -26,5 +26,17 @@ AllowShortLoopsOnASingleLine: false
 AllowShortEnumsOnASingleLine: false
 
 # Includes
-IncludeBlocks: Preserve
+IncludeBlocks: Regroup
 SortIncludes: CaseSensitive
+IncludeCategories:
+  # C++ standard library
+  - Regex: '^<[a-zA-Z0-9_]+>'
+    Priority: 1
+
+  # ESP-IDF, FreeRTOS and external libraries
+  - Regex: '^<'
+    Priority: 2
+
+  # Project headers
+  - Regex: '^"'
+    Priority: 3

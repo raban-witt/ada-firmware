@@ -1,7 +1,3 @@
-#include "espnow.hpp"
-#include "protocol.hpp"
-#include "queue.hpp"
-
 #include <array>
 #include <cstdint>
 #include <cstdlib>
@@ -16,6 +12,10 @@
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
 #include <nvs_flash.h>
+
+#include "espnow.hpp"
+#include "protocol.hpp"
+#include "queue.hpp"
 
 namespace {
 

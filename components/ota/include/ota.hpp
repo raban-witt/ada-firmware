@@ -4,8 +4,8 @@
 #include <cstdint>
 #include <span>
 
+#include <esp_err.h>
 #include <esp_ota_ops.h>
-#include "esp_err.h"
 
 namespace ota {
 [[nodiscard]] esp_err_t ConfirmFirmware();

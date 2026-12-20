@@ -3,9 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <esp_err.h>
 #include <nvs.h>
 #include <nvs_handle.hpp>
-#include "esp_err.h"
 
 namespace groups {
 namespace {

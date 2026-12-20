@@ -1,7 +1,5 @@
 #pragma once
 
-#include "light/state.hpp"
-
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -11,6 +9,8 @@
 #include <driver/ledc.h>
 #include <esp_err.h>
 #include <hal/gpio_types.h>
+
+#include "light/state.hpp"
 
 namespace light_pwm {
 

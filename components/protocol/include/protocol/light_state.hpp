@@ -1,11 +1,11 @@
 #pragma once
 
-#include "light/state.hpp"
-#include "protocol/serialization.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <span>
+
+#include "light/state.hpp"
+#include "protocol/serialization.hpp"
 
 namespace protocol {
 

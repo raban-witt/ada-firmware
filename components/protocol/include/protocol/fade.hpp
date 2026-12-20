@@ -1,13 +1,5 @@
 #pragma once
 
-#include "animation/easing.hpp"
-#include "animation/fade.hpp"
-#include "light/parameter.hpp"
-#include "light/state.hpp"
-#include "protocol/header.hpp"
-#include "protocol/light_state.hpp"
-#include "protocol/serialization.hpp"
-
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -15,6 +7,14 @@
 #include <optional>
 #include <span>
 #include <utility>
+
+#include "animation/easing.hpp"
+#include "animation/fade.hpp"
+#include "light/parameter.hpp"
+#include "light/state.hpp"
+#include "protocol/header.hpp"
+#include "protocol/light_state.hpp"
+#include "protocol/serialization.hpp"
 
 namespace protocol {
 

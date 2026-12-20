@@ -1,11 +1,11 @@
 #pragma once
 
-#include "animation/detail/easing_functions.hpp"
-
 #include <array>
 #include <cassert>
 #include <cstdint>
 #include <utility>
+
+#include "animation/detail/easing_functions.hpp"
 
 namespace animation {
 

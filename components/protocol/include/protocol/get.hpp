@@ -1,12 +1,12 @@
 #pragma once
 
-#include "protocol/header.hpp"
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
+
+#include "protocol/header.hpp"
 
 namespace protocol {
 
