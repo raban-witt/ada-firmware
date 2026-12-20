@@ -165,7 +165,8 @@ void ProcessReceivedPacket(light::Engine &engine,
   case CommandId::GET_STATE:
   case CommandId::GET_CONFIG:
   case CommandId::GET_INFO:
-  case CommandId::LIGHT_FADE:
+  case CommandId::LIGHT_FADE_TO:
+  case CommandId::LIGHT_FADE_FROM_TO:
     SendResponse(packet.source, id, CommandId::RESPONSE_UNSUPPORTED);
     break;
 

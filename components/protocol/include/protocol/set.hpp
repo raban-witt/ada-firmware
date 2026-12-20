@@ -3,7 +3,7 @@
 #include "light/parameter.hpp"
 #include "light/state.hpp"
 #include "protocol/header.hpp"
-#include "protocol/serialization.hpp"
+#include "protocol/light_state.hpp"
 
 #include <array>
 #include <cassert>
@@ -17,7 +17,7 @@ namespace protocol {
 
 struct LightSet {
   static constexpr auto kCommandId{CommandId::LIGHT_SET};
-  static constexpr std::size_t kPayloadLength{13};
+  static constexpr std::size_t kPayloadLength{1 + kLightStateLength};
 
   using Payload = std::array<std::uint8_t, kPayloadLength>;
 
@@ -29,12 +29,7 @@ struct LightSet {
     assert(light::IsValidMask(mask));
 
     bytes[0] = std::to_underlying(mask);
-    WriteUint16LE(bytes, 1, state.red);
-    WriteUint16LE(bytes, 3, state.green);
-    WriteUint16LE(bytes, 5, state.blue);
-    WriteUint16LE(bytes, 7, state.white);
-    WriteUint16LE(bytes, 9, state.temperature);
-    WriteUint16LE(bytes, 11, state.brightness);
+    EncodeLightState(bytes.subspan<1, kLightStateLength>(), state);
   }
 
   [[nodiscard]] static constexpr std::optional<LightSet>
@@ -50,15 +45,7 @@ struct LightSet {
 
     return LightSet{
         .mask = mask,
-        .state =
-            {
-                .red = ReadUint16LE(bytes, 1),
-                .green = ReadUint16LE(bytes, 3),
-                .blue = ReadUint16LE(bytes, 5),
-                .white = ReadUint16LE(bytes, 7),
-                .temperature = ReadUint16LE(bytes, 9),
-                .brightness = ReadUint16LE(bytes, 11),
-            },
+        .state = DecodeLightState(bytes.subspan<1, kLightStateLength>()),
     };
   }
 

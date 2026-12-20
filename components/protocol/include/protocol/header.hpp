@@ -23,7 +23,8 @@ enum class CommandId : std::uint8_t {
   GET_CONFIG = 0x02,
   GET_INFO = 0x03,
   LIGHT_SET = 0x10,
-  LIGHT_FADE = 0x11,
+  LIGHT_FADE_TO = 0x11,
+  LIGHT_FADE_FROM_TO = 0x12,
   RESPONSE_OK = 0xF0,
   RESPONSE_UNSUPPORTED = 0xF1,
   RESPONSE_INVALID_PAYLOAD = 0xF2,
@@ -42,7 +43,8 @@ enum class CommandId : std::uint8_t {
   case CommandId::GET_CONFIG:
   case CommandId::GET_INFO:
   case CommandId::LIGHT_SET:
-  case CommandId::LIGHT_FADE:
+  case CommandId::LIGHT_FADE_TO:
+  case CommandId::LIGHT_FADE_FROM_TO:
     return true;
   default:
     return IsResponse(id);
