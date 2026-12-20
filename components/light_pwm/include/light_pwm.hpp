@@ -85,9 +85,9 @@ class Driver {
   Driver() = delete;
 
   [[nodiscard]] static esp_err_t Init() noexcept {
-    if (const auto err{ledc_timer_config(&detail::kTimerConfig)};
-        err != ESP_OK) {
-      return err;
+    if (const auto result{ledc_timer_config(&detail::kTimerConfig)};
+        result != ESP_OK) {
+      return result;
     }
 
     ledc_channel_config_t channel{};
@@ -99,8 +99,8 @@ class Driver {
       channel.gpio_num = kOutputs[i];
       channel.channel = detail::kChannels[i];
 
-      if (const auto err{ledc_channel_config(&channel)}; err != ESP_OK) {
-        return err;
+      if (const auto result{ledc_channel_config(&channel)}; result != ESP_OK) {
+        return result;
       }
     }
 
@@ -133,9 +133,11 @@ class Driver {
       // Ensure failed or incomplete updates are retried.
       previous_duties_[i] = kInvalidDuty;
 
-      if (const auto err{ledc_set_duty(mode, detail::kChannels[i], duties[i])};
-          err != ESP_OK) {
-        return err;
+      if (const auto result{
+            ledc_set_duty(mode, detail::kChannels[i], duties[i])
+          };
+          result != ESP_OK) {
+        return result;
       }
     }
 
@@ -145,9 +147,9 @@ class Driver {
         continue;
       }
 
-      if (const auto err{ledc_update_duty(mode, detail::kChannels[i])};
-          err != ESP_OK) {
-        return err;
+      if (const auto result{ledc_update_duty(mode, detail::kChannels[i])};
+          result != ESP_OK) {
+        return result;
       }
 
       previous_duties_[i] = duties[i];
