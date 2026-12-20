@@ -240,54 +240,43 @@ esp_err_t StartHttpServer() {
   ESP_RETURN_ON_ERROR(httpd_start(&server, &config), kTag,
                       "HTTP server startup failed");
 
-  constexpr httpd_uri_t info{
-      .uri = "/info",
-      .method = HTTP_GET,
-      .handler = HandleInfo,
-      .user_ctx = nullptr,
+  constexpr std::array handlers{
+      httpd_uri_t{
+          .uri = "/info",
+          .method = HTTP_GET,
+          .handler = HandleInfo,
+          .user_ctx = nullptr,
+      },
+      httpd_uri_t{
+          .uri = "/update",
+          .method = HTTP_POST,
+          .handler = HandleUpdate,
+          .user_ctx = nullptr,
+      },
+      httpd_uri_t{
+          .uri = "/rollback",
+          .method = HTTP_POST,
+          .handler = HandleRollback,
+          .user_ctx = nullptr,
+      },
+      httpd_uri_t{
+          .uri = "/reboot",
+          .method = HTTP_POST,
+          .handler = HandleReboot,
+          .user_ctx = nullptr,
+      },
   };
 
-  if (const auto result{httpd_register_uri_handler(server, &info)};
-      result != ESP_OK) {
-    httpd_stop(server);
-    return result;
+  for (const auto &handler : handlers) {
+    if (const auto result{httpd_register_uri_handler(server, &handler)};
+        result != ESP_OK) {
+      ESP_LOGE(kTag, "Failed to register %s: %s", handler.uri,
+               esp_err_to_name(result));
+
+      httpd_stop(server);
+      return result;
+    }
   }
-
-  constexpr httpd_uri_t update{
-      .uri = "/update",
-      .method = HTTP_POST,
-      .handler = HandleUpdate,
-      .user_ctx = nullptr,
-  };
-
-  if (const auto result{httpd_register_uri_handler(server, &update)};
-      result != ESP_OK) {
-    httpd_stop(server);
-    return result;
-  }
-
-  constexpr httpd_uri_t rollback{
-      .uri = "/rollback",
-      .method = HTTP_POST,
-      .handler = HandleRollback,
-      .user_ctx = nullptr,
-  };
-
-  if (const auto result{httpd_register_uri_handler(server, &rollback)};
-      result != ESP_OK) {
-    httpd_stop(server);
-    return result;
-  }
-
-  const httpd_uri_t reboot_uri{
-      .uri = "/reboot",
-      .method = HTTP_POST,
-      .handler = HandleReboot,
-      .user_ctx = nullptr,
-  };
-
-  ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &reboot_uri), kTag,
-                      "Failed to register reboot handler");
 
   ESP_LOGI(kTag, "HTTP server started");
 
