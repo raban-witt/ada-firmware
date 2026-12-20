@@ -191,8 +191,6 @@ void ApplicationTask(void *) {
 void StartNormalOperation() {
   ESP_LOGI(kTag, "Starting normal operation");
 
-  ESP_ERROR_CHECK(membership.Load());
-
   ESP_ERROR_CHECK(esp_netif_init());
 
   espnow::InitWifi();
@@ -241,6 +239,12 @@ std::optional<MaintenanceReason> InitializeReceiver() {
 
   if (*result) {
     return MaintenanceReason::PowerCycle;
+  }
+
+  if (const auto result{membership.Load()}; result != ESP_OK) {
+    ESP_LOGE(kTag, "Failed to load groups: %s", esp_err_to_name(result));
+
+    return MaintenanceReason::StorageFailure;
   }
 
   return std::nullopt;
