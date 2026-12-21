@@ -8,7 +8,7 @@ namespace output {
 
 [[nodiscard]] esp_err_t Init() noexcept;
 
-void Start();
+[[nodiscard]] esp_err_t Start();
 
 [[nodiscard]] bool Submit(const protocol::LightSet& command) noexcept;
 

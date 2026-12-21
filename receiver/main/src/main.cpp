@@ -26,21 +26,15 @@ enum class MaintenanceReason {
 void StartNormalOperation() {
   ESP_LOGI(kTag, "Starting normal operation");
 
-  output::Start();
   application::Start();
 
   ESP_ERROR_CHECK(ota::ConfirmFirmware());
 }
 
 [[nodiscard]] std::optional<MaintenanceReason> InitializeReceiver() {
-  const auto output_result{output::Init()};
-
-  if (output_result != ESP_OK) {
-    ESP_LOGE(
-      kTag,
-      "Output initialization failed: %s",
-      esp_err_to_name(output_result)
-    );
+  if (const auto result{output::Init()}; result != ESP_OK) {
+    ESP_LOGE(kTag, "Output initialization failed: %s", esp_err_to_name(result));
+    return MaintenanceReason::HardwareFailure;
   }
 
   if (const auto result{nvs_flash_init()}; result != ESP_OK) {
@@ -49,24 +43,26 @@ void StartNormalOperation() {
     return MaintenanceReason::StorageFailure;
   }
 
-  if (output_result != ESP_OK) {
-    return MaintenanceReason::HardwareFailure;
-  }
+  const auto power_cycle{maintenance::RegisterPowerCycle()};
 
-  const auto result{maintenance::RegisterPowerCycle()};
-
-  if (!result) {
+  if (!power_cycle) {
     ESP_LOGE(
       kTag,
       "Power cycle registration failed: %s",
-      esp_err_to_name(result.error())
+      esp_err_to_name(power_cycle.error())
     );
 
     return MaintenanceReason::StorageFailure;
   }
 
-  if (*result) {
+  if (*power_cycle) {
     return MaintenanceReason::PowerCycle;
+  }
+
+  if (const auto result{output::Start()}; result != ESP_OK) {
+    ESP_LOGE(kTag, "Output startup failed: %s", esp_err_to_name(result));
+
+    return MaintenanceReason::HardwareFailure;
   }
 
   return std::nullopt;

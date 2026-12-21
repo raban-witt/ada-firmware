@@ -10,6 +10,7 @@ idf_component_register(
         light
         light_pwm
         groups
+        esp_driver_gptimer
         esp_timer
         esp_raii
         maintenance
