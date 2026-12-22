@@ -126,6 +126,24 @@ void SendResponse(
   }
 }
 
+template <protocol::Command T>
+void HandleOutputCommand(
+  espnow::MacAddressView source,
+  protocol::PacketId id,
+  std::span<const std::uint8_t> payload
+) {
+  const auto command{T::Decode(payload)};
+
+  if (!command) {
+    SendResponse(source, id, protocol::CommandId::ResponseInvalidPayload);
+    return;
+  }
+
+  if (!output::Submit(*command)) {
+    ESP_LOGW(kTag, "Output queue full, dropped command");
+  }
+}
+
 void ProcessReceivedPacket(const espnow::ReceivedPacket& packet) {
   using protocol::CommandId;
 
@@ -156,26 +174,25 @@ void ProcessReceivedPacket(const espnow::ReceivedPacket& packet) {
       );
       break;
 
-    case CommandId::LightSet: {
-      const auto command{protocol::LightSet::Decode(payload)};
-
-      if (!command) {
-        SendResponse(packet.source, id, CommandId::ResponseInvalidPayload);
-        return;
-      }
-
-      if (!output::Submit(*command)) {
-        ESP_LOGW(kTag, "Output queue full, dropped LIGHT_SET");
-      }
-
+    case CommandId::LightSet:
+      HandleOutputCommand<protocol::LightSet>(packet.source, id, payload);
       break;
-    }
+
+    case CommandId::LightFadeTo:
+      HandleOutputCommand<protocol::LightFadeTo>(packet.source, id, payload);
+      break;
+
+    case CommandId::LightFadeFromTo:
+      HandleOutputCommand<protocol::LightFadeFromTo>(
+        packet.source,
+        id,
+        payload
+      );
+      break;
 
     case CommandId::GetState:
     case CommandId::GetConfig:
     case CommandId::GetInfo:
-    case CommandId::LightFadeTo:
-    case CommandId::LightFadeFromTo:
       SendResponse(packet.source, id, CommandId::ResponseUnsupported);
       break;
 
