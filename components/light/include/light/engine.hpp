@@ -47,9 +47,10 @@ class Engine {
     animation::Timestamp now
   ) const noexcept {
     State state{};
+    animation::EasingCache cache{};
 
     for (auto&& [fade, descriptor] : std::views::zip(fades_, kParameters)) {
-      state.*descriptor.member = fade.ValueAt(now);
+      state.*descriptor.member = fade.ValueAt(now, cache);
     }
 
     return state;
@@ -90,6 +91,8 @@ class Engine {
 
     const auto function{animation::ResolveEasing(easing)};
 
+    animation::EasingCache cache{};
+
     for (auto&& [fade, descriptor] : std::views::zip(fades_, kParameters)) {
       const auto& [parameter, member]{descriptor};
 
@@ -108,7 +111,7 @@ class Engine {
       fade = animation::Fade{
         .start = now,
         .duration = duration,
-        .from = from ? from->*member : fade.ValueAt(now),
+        .from = from ? from->*member : fade.ValueAt(now, cache),
         .to = to.*member,
         .easing = function,
       };

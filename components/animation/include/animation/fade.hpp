@@ -10,6 +10,13 @@ namespace animation {
 using Timestamp = std::int64_t;
 using Duration = std::uint32_t;
 
+struct EasingCache {
+  std::uint64_t elapsed{};
+  Duration duration{};
+  EasingFunction easing{};
+  float factor{};
+};
+
 struct Fade {
   Timestamp start{};
   Duration duration{};
@@ -24,6 +31,13 @@ struct Fade {
   }
 
   [[nodiscard]] constexpr std::uint16_t ValueAt(Timestamp now) const noexcept {
+    EasingCache cache{};
+
+    return ValueAt(now, cache);
+  }
+
+  [[nodiscard]] constexpr std::uint16_t
+  ValueAt(Timestamp now, EasingCache& cache) const noexcept {
     if (duration == 0) {
       return to;
     }
@@ -38,11 +52,21 @@ struct Fade {
       return to;
     }
 
-    const float progress{
-      static_cast<float>(elapsed) / static_cast<float>(duration)
-    };
+    if (cache.elapsed != elapsed || cache.duration != duration ||
+        cache.easing != easing) {
+      const float progress{
+        static_cast<float>(elapsed) / static_cast<float>(duration)
+      };
 
-    return Interpolate(from, to, easing(progress));
+      cache = EasingCache{
+        .elapsed = elapsed,
+        .duration = duration,
+        .easing = easing,
+        .factor = easing(progress),
+      };
+    }
+
+    return Interpolate(from, to, cache.factor);
   }
 
  private:
