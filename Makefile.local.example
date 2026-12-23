@@ -1,0 +1,16 @@
+# Copy to Makefile.local and enter your board settings.
+CONTROLLER_PORT =
+CONTROLLER_MAC =
+
+TEST_S3_PORT = $(CONTROLLER_PORT)
+TEST_S3_MAC = $(CONTROLLER_MAC)
+
+RECEIVER_C3_PORT =
+RECEIVER_C3_MAC =
+
+# Dedicated test board. Uses the existing factory partition.
+TEST_C3_PORT =
+TEST_C3_MAC =
+
+RECEIVER_S3_PORT =
+RECEIVER_S3_MAC =

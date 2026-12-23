@@ -1,0 +1,64 @@
+# Run from the repository root in an ESP-IDF terminal.
+unexport IDF_TARGET
+.NOTPARALLEL:
+
+-include Makefile.local
+
+CONTROLLER = idf.py -C controller -D IDF_TARGET=esp32s3
+RECEIVER_S3 = idf.py -C receiver -D IDF_TARGET=esp32s3
+RECEIVER_C3 = idf.py -C receiver -B "$(CURDIR)/receiver/build-esp32c3" \
+    -D IDF_TARGET=esp32c3 -D SDKCONFIG="$(CURDIR)/receiver/sdkconfig.esp32c3"
+TEST_S3 = idf.py -C tests/target -B "$(CURDIR)/tests/target/build-esp32s3" \
+    -D IDF_TARGET=esp32s3 -D SDKCONFIG="$(CURDIR)/tests/target/sdkconfig"
+TEST_C3 = idf.py -C tests/target -B "$(CURDIR)/tests/target/build-esp32c3" \
+    -D IDF_TARGET=esp32c3 -D SDKCONFIG="$(CURDIR)/tests/target/sdkconfig.esp32c3"
+
+IMAGES := controller receiver-s3 receiver-c3 test-s3 test-c3
+FLASH_TARGETS := $(addprefix flash-,$(IMAGES))
+MONITOR_TARGETS := $(addprefix monitor-,$(IMAGES))
+
+.PHONY: build size test check help $(IMAGES) $(FLASH_TARGETS) $(MONITOR_TARGETS)
+
+build: controller receiver-s3 receiver-c3
+
+controller flash-controller monitor-controller: IMAGE = CONTROLLER
+receiver-s3 flash-receiver-s3 monitor-receiver-s3: IMAGE = RECEIVER_S3
+receiver-c3 flash-receiver-c3 monitor-receiver-c3: IMAGE = RECEIVER_C3
+test-s3 flash-test-s3 monitor-test-s3: IMAGE = TEST_S3
+test-c3 flash-test-c3 monitor-test-c3: IMAGE = TEST_C3
+
+$(IMAGES):
+	$($(IMAGE)) build
+
+size: build
+	wc -c controller/build/controller.bin receiver/build/receiver.bin \
+	    receiver/build-esp32c3/receiver.bin
+
+test:
+	cmake -S tests/host -B tests/build-host
+	cmake --build tests/build-host
+	ctest --test-dir tests/build-host --output-on-failure --no-tests=error
+
+check: test build test-s3 test-c3
+
+DEVICE_PORT = $(if $(PORT),$(PORT),$($(IMAGE)_PORT))
+DEVICE_MAC = $($(IMAGE)_MAC)
+
+$(FLASH_TARGETS):
+	@python3 tools/check_board.py "$(DEVICE_PORT)" "$(DEVICE_MAC)"
+	$($(IMAGE)) -p "$(DEVICE_PORT)" app-flash
+
+$(MONITOR_TARGETS):
+	@test -n "$(DEVICE_PORT)" || { echo "Missing port in Makefile.local or PORT=..."; exit 1; }
+	$($(IMAGE)) -p "$(DEVICE_PORT)" monitor
+
+help:
+	@echo "make / make build       Build all three firmware images"
+	@echo "make size               Build firmware and show binary sizes"
+	@echo "make test               Build and run host tests"
+	@echo "make check              Run host tests and build all five images"
+	@echo "make <image>            Build one image"
+	@echo "make flash-<image>      Check MAC and flash application only"
+	@echo "make monitor-<image>    Open serial monitor"
+	@echo "Images: $(IMAGES)"
+	@echo "Ports: Makefile.local or PORT=/dev/..."
