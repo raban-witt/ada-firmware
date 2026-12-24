@@ -14,6 +14,8 @@ int RunAll() {
   failures += RunFadeTests();
   failures += RunParameterTests();
   failures += RunEngineTests();
+  failures += RunSerializationTests();
+  failures += RunHeaderTests();
   return failures;
 }
 

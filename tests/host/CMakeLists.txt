@@ -21,6 +21,7 @@ target_include_directories(ada_tests PRIVATE
     "${ADA_TEST_INCLUDE_DIR}"
     "${ADA_COMPONENTS_DIR}/animation/include"
     "${ADA_COMPONENTS_DIR}/light/include"
+    "${ADA_COMPONENTS_DIR}/protocol/include"
 )
 target_link_libraries(ada_tests PRIVATE unity)
 
