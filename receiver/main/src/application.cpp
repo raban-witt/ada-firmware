@@ -15,7 +15,8 @@
 #include <freertos/task.h>
 
 #include "espnow.hpp"
-#include "groups.hpp"
+#include "groups/membership.hpp"
+#include "groups/storage.hpp"
 #include "output.hpp"
 #include "protocol.hpp"
 #include "queue.hpp"
@@ -239,7 +240,15 @@ void ApplicationTask(void*) {
 }  // namespace
 
 void Start() {
-  ESP_ERROR_CHECK(membership.Load());
+  const auto result{groups::storage::Load()};
+
+  if (!result) {
+    ESP_ERROR_CHECK(result.error());
+    return;
+  }
+
+  membership = *result;
+
   ESP_ERROR_CHECK(esp_netif_init());
 
   espnow::InitWifi();
