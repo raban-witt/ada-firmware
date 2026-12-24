@@ -10,6 +10,7 @@ namespace tests {
 
 int RunAll() {
   int failures{RunEasingTests()};
+  failures += RunInterpolationTests();
   failures += RunFadeTests();
   return failures;
 }
