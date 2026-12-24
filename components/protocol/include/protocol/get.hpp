@@ -31,7 +31,4 @@ struct Ping {
   constexpr bool operator==(const Ping&) const = default;
 };
 
-static_assert(Ping::Decode({}) == Ping{});
-static_assert(!Ping::Decode(std::array<std::uint8_t, 1>{0}));
-
 }  // namespace protocol

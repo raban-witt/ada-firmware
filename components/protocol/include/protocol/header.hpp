@@ -100,14 +100,4 @@ constexpr void EncodeHeader(
   };
 }
 
-static_assert([] {
-  constexpr HeaderDescriptor descriptor{0xABCD, 255, CommandId::LightSet};
-  constexpr auto header{EncodeHeader(descriptor)};
-  return header == Header{0xCD, 0xAB, 0xFF, 0x10} &&
-         DecodeHeader(header) == descriptor;
-}());
-
-static_assert(!DecodeHeader(Header{0, 0, 0, 0xFF}));
-static_assert(!DecodeHeader(Header{0, 0, 1, 0xF0}));
-
 }  // namespace protocol

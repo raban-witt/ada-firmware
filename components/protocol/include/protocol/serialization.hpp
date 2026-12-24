@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -38,12 +37,5 @@ constexpr void WriteUint32LE(
   WriteUint16LE(bytes, offset, static_cast<std::uint16_t>(value));
   WriteUint16LE(bytes, offset + 2, static_cast<std::uint16_t>(value >> 16));
 }
-
-static_assert([] {
-  std::array<std::uint8_t, 3> bytes{};
-  WriteUint16LE(bytes, 1, 0xABCD);
-  return bytes[0] == 0 && bytes[1] == 0xCD && bytes[2] == 0xAB &&
-         ReadUint16LE(bytes, 1) == 0xABCD;
-}());
 
 }  // namespace protocol

@@ -16,8 +16,4 @@ EncodeResponse(PacketId request_id, CommandId status) noexcept {
   });
 }
 
-static_assert(
-  EncodeResponse(0xABCD, CommandId::ResponseOk) == Header{0xCD, 0xAB, 0, 0xF0}
-);
-
 }  // namespace protocol

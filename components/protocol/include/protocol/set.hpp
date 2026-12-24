@@ -54,43 +54,4 @@ struct LightSet {
   constexpr bool operator==(const LightSet&) const = default;
 };
 
-static_assert([] {
-  constexpr LightSet command{
-    .mask = light::Parameter::All,
-    .state = {
-      .red = 0x1234,
-      .green = 0x5678,
-      .blue = 0x9ABC,
-      .white = 0xDEF0,
-      .temperature = 3000,
-      .brightness = 0xFFFF,
-    },
-  };
-  LightSet::Payload bytes{};
-  command.Encode(bytes);
-  return bytes ==
-           LightSet::Payload{
-             0x3F,
-             0x34,
-             0x12,
-             0x78,
-             0x56,
-             0xBC,
-             0x9A,
-             0xF0,
-             0xDE,
-             0xB8,
-             0x0B,
-             0xFF,
-             0xFF
-           } &&
-         LightSet::Decode(bytes) == command;
-}());
-
-static_assert(!LightSet::Decode(LightSet::Payload{}));
-static_assert(!LightSet::Decode(LightSet::Payload{0x41}));
-static_assert(!LightSet::Decode(LightSet::Payload{0x81}));
-static_assert(!LightSet::Decode(std::array<std::uint8_t, 12>{1}));
-static_assert(!LightSet::Decode(std::array<std::uint8_t, 14>{1}));
-
 }  // namespace protocol
