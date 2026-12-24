@@ -1,0 +1,294 @@
+#include <unity.h>
+
+#include "animation/easing.hpp"
+#include "animation/fade.hpp"
+#include "light/engine.hpp"
+#include "light/parameter.hpp"
+#include "light/state.hpp"
+#include "tests.hpp"
+
+namespace tests {
+namespace {
+
+using animation::Easing;
+using light::Engine;
+using light::Parameter;
+using light::State;
+
+constexpr animation::Timestamp kStart{1'000'000};
+constexpr animation::Duration kSecond{1'000'000};
+
+constexpr State kFrom{
+  .red = 10000,
+  .green = 20000,
+  .blue = 30000,
+  .white = 40000,
+  .temperature = 3000,
+  .brightness = 50000,
+};
+
+constexpr State kTo{
+  .red = 50000,
+  .green = 40000,
+  .blue = 10000,
+  .white = 0,
+  .temperature = 6000,
+  .brightness = 10000,
+};
+
+void TestInitialState() {
+  Engine engine;
+  const auto state{engine.StateAt(0)};
+
+  TEST_ASSERT_EQUAL_UINT16(0, state.red);
+  TEST_ASSERT_EQUAL_UINT16(0, state.green);
+  TEST_ASSERT_EQUAL_UINT16(0, state.blue);
+  TEST_ASSERT_EQUAL_UINT16(0, state.white);
+  TEST_ASSERT_EQUAL_UINT16(3000, state.temperature);
+  TEST_ASSERT_EQUAL_UINT16(65535, state.brightness);
+  TEST_ASSERT_FALSE(engine.IsAnimating(0));
+}
+
+void TestSetAllStopsFades() {
+  Engine engine;
+  engine.FromTo(Parameter::All, kFrom, kTo, kSecond, Easing::Linear, kStart);
+
+  TEST_ASSERT_TRUE(engine.IsAnimating(kStart));
+
+  engine.Set(Parameter::All, kFrom);
+
+  TEST_ASSERT_FALSE(engine.IsAnimating(kStart));
+  TEST_ASSERT_TRUE(engine.StateAt(kStart) == kFrom);
+  TEST_ASSERT_TRUE(engine.StateAt(kStart + kSecond) == kFrom);
+}
+
+void TestSetAllValidMasks() {
+  Engine engine;
+
+  for (int bits{1}; bits <= 0x3F; ++bits) {
+    engine.Set(Parameter::All, kFrom);
+    engine.Set(static_cast<Parameter>(bits), kTo);
+
+    const auto state{engine.StateAt(kStart)};
+
+    TEST_ASSERT_EQUAL_UINT16((bits & 0x01) ? kTo.red : kFrom.red, state.red);
+
+    TEST_ASSERT_EQUAL_UINT16(
+      (bits & 0x02) ? kTo.green : kFrom.green,
+      state.green
+    );
+
+    TEST_ASSERT_EQUAL_UINT16((bits & 0x04) ? kTo.blue : kFrom.blue, state.blue);
+
+    TEST_ASSERT_EQUAL_UINT16(
+      (bits & 0x08) ? kTo.white : kFrom.white,
+      state.white
+    );
+
+    TEST_ASSERT_EQUAL_UINT16(
+      (bits & 0x10) ? kTo.temperature : kFrom.temperature,
+      state.temperature
+    );
+
+    TEST_ASSERT_EQUAL_UINT16(
+      (bits & 0x20) ? kTo.brightness : kFrom.brightness,
+      state.brightness
+    );
+  }
+}
+
+void TestToAllParameters() {
+  Engine engine;
+  engine.Set(Parameter::All, kFrom);
+  engine.To(Parameter::All, kTo, kSecond, Easing::QuadIn, kStart);
+
+  constexpr State midpoint{
+    .red = 20000,
+    .green = 25000,
+    .blue = 25000,
+    .white = 30000,
+    .temperature = 3750,
+    .brightness = 40000,
+  };
+
+  const auto end{kStart + kSecond};
+
+  TEST_ASSERT_TRUE(engine.StateAt(kStart) == kFrom);
+  TEST_ASSERT_TRUE(engine.StateAt(kStart + kSecond / 2) == midpoint);
+  TEST_ASSERT_TRUE(engine.IsAnimating(end - 1));
+  TEST_ASSERT_FALSE(engine.IsAnimating(end));
+  TEST_ASSERT_TRUE(engine.StateAt(end) == kTo);
+}
+
+void TestFromToPreservesUnmaskedParameters() {
+  Engine engine;
+  engine.Set(Parameter::All, kTo);
+  engine.FromTo(Parameter::Rgb, kFrom, kTo, kSecond, Easing::Linear, kStart);
+
+  auto expected{kTo};
+  expected.red = kFrom.red;
+  expected.green = kFrom.green;
+  expected.blue = kFrom.blue;
+
+  TEST_ASSERT_TRUE(engine.StateAt(kStart) == expected);
+
+  expected.red = 30000;
+  expected.green = 30000;
+  expected.blue = 20000;
+
+  TEST_ASSERT_TRUE(engine.StateAt(kStart + kSecond / 2) == expected);
+  TEST_ASSERT_TRUE(engine.StateAt(kStart + kSecond) == kTo);
+}
+
+void TestIndependentFades() {
+  Engine engine;
+  engine.Set(Parameter::All, kFrom);
+  engine.To(Parameter::Red, kTo, 2 * kSecond, Easing::Linear, kStart);
+  engine.To(Parameter::Green, kTo, kSecond, Easing::QuadIn, kStart);
+
+  const auto midpoint{engine.StateAt(kStart + kSecond / 2)};
+
+  TEST_ASSERT_EQUAL_UINT16(20000, midpoint.red);
+  TEST_ASSERT_EQUAL_UINT16(25000, midpoint.green);
+
+  const auto first_end{engine.StateAt(kStart + kSecond)};
+
+  TEST_ASSERT_EQUAL_UINT16(30000, first_end.red);
+  TEST_ASSERT_EQUAL_UINT16(40000, first_end.green);
+  TEST_ASSERT_TRUE(engine.IsAnimating(kStart + kSecond));
+
+  const auto end{kStart + 2 * kSecond};
+
+  TEST_ASSERT_EQUAL_UINT16(50000, engine.StateAt(end).red);
+  TEST_ASSERT_EQUAL_UINT16(40000, engine.StateAt(end).green);
+  TEST_ASSERT_FALSE(engine.IsAnimating(end));
+}
+
+void TestPartialSetInterruptsFade() {
+  Engine engine;
+  engine.FromTo(Parameter::Rgb, kFrom, kTo, kSecond, Easing::Linear, kStart);
+
+  const auto now{kStart + kSecond / 2};
+
+  TEST_ASSERT_EQUAL_UINT16(30000, engine.StateAt(now).red);
+
+  engine.Set(Parameter::Red, State{.red = 1234});
+
+  TEST_ASSERT_EQUAL_UINT16(1234, engine.StateAt(now).red);
+  TEST_ASSERT_TRUE(engine.IsAnimating(now));
+
+  const auto end{engine.StateAt(kStart + kSecond)};
+
+  TEST_ASSERT_EQUAL_UINT16(1234, end.red);
+  TEST_ASSERT_EQUAL_UINT16(kTo.green, end.green);
+  TEST_ASSERT_EQUAL_UINT16(kTo.blue, end.blue);
+  TEST_ASSERT_FALSE(engine.IsAnimating(kStart + kSecond));
+}
+
+void TestToContinuesFromCurrentValue() {
+  Engine engine;
+  engine.FromTo(Parameter::Red, kFrom, kTo, kSecond, Easing::QuadIn, kStart);
+
+  const auto now{kStart + kSecond / 2};
+
+  engine.To(Parameter::Red, kFrom, kSecond, Easing::Linear, now);
+
+  TEST_ASSERT_EQUAL_UINT16(20000, engine.StateAt(now).red);
+  TEST_ASSERT_EQUAL_UINT16(15000, engine.StateAt(now + kSecond / 2).red);
+  TEST_ASSERT_EQUAL_UINT16(10000, engine.StateAt(now + kSecond).red);
+}
+
+void TestFromToReplacesCurrentValue() {
+  Engine engine;
+  engine.FromTo(Parameter::Red, kFrom, kTo, kSecond, Easing::QuadIn, kStart);
+
+  const auto now{kStart + kSecond / 2};
+
+  TEST_ASSERT_EQUAL_UINT16(20000, engine.StateAt(now).red);
+
+  engine.FromTo(Parameter::Red, kTo, kFrom, kSecond, Easing::Linear, now);
+
+  TEST_ASSERT_EQUAL_UINT16(50000, engine.StateAt(now).red);
+  TEST_ASSERT_EQUAL_UINT16(30000, engine.StateAt(now + kSecond / 2).red);
+  TEST_ASSERT_EQUAL_UINT16(10000, engine.StateAt(now + kSecond).red);
+}
+
+void TestZeroDurationTo() {
+  Engine engine;
+  engine.FromTo(Parameter::Red, kFrom, kTo, kSecond, Easing::Linear, kStart);
+
+  const auto now{kStart + kSecond / 2};
+
+  engine.To(Parameter::Red, kFrom, 0, Easing::QuadIn, now);
+
+  TEST_ASSERT_EQUAL_UINT16(kFrom.red, engine.StateAt(now).red);
+  TEST_ASSERT_FALSE(engine.IsAnimating(now));
+}
+
+void TestZeroDurationFromTo() {
+  Engine engine;
+  engine.FromTo(Parameter::All, kFrom, kTo, 0, Easing::ElasticOut, kStart);
+
+  TEST_ASSERT_TRUE(engine.StateAt(kStart) == kTo);
+  TEST_ASSERT_FALSE(engine.IsAnimating(kStart));
+}
+
+void TestStaggeredTemperatureAndBrightness() {
+  Engine engine;
+  engine.Set(Parameter::All, kFrom);
+
+  engine.To(Parameter::Temperature, kTo, 2 * kSecond, Easing::Linear, kStart);
+
+  const auto now{kStart + kSecond};
+
+  engine.To(Parameter::Brightness, kTo, 2 * kSecond, Easing::Linear, now);
+
+  auto expected{kFrom};
+  expected.temperature = 6000;
+  expected.brightness = 30000;
+
+  TEST_ASSERT_TRUE(engine.StateAt(now + kSecond) == expected);
+  TEST_ASSERT_TRUE(engine.IsAnimating(now + kSecond));
+
+  expected.brightness = 10000;
+
+  TEST_ASSERT_TRUE(engine.StateAt(now + 2 * kSecond) == expected);
+  TEST_ASSERT_FALSE(engine.IsAnimating(now + 2 * kSecond));
+}
+
+void TestSameTimestampCommands() {
+  Engine engine;
+  engine.Set(Parameter::All, kFrom);
+  engine.To(Parameter::Rgb, kTo, kSecond, Easing::Linear, kStart);
+  engine.To(Parameter::Red, State{}, kSecond, Easing::Linear, kStart);
+
+  const auto midpoint{engine.StateAt(kStart + kSecond / 2)};
+
+  TEST_ASSERT_EQUAL_UINT16(5000, midpoint.red);
+  TEST_ASSERT_EQUAL_UINT16(30000, midpoint.green);
+  TEST_ASSERT_EQUAL_UINT16(20000, midpoint.blue);
+}
+
+}  // namespace
+
+int RunEngineTests() {
+  UNITY_BEGIN();
+
+  RUN_TEST(TestInitialState);
+  RUN_TEST(TestSetAllStopsFades);
+  RUN_TEST(TestSetAllValidMasks);
+  RUN_TEST(TestToAllParameters);
+  RUN_TEST(TestFromToPreservesUnmaskedParameters);
+  RUN_TEST(TestIndependentFades);
+  RUN_TEST(TestPartialSetInterruptsFade);
+  RUN_TEST(TestToContinuesFromCurrentValue);
+  RUN_TEST(TestFromToReplacesCurrentValue);
+  RUN_TEST(TestZeroDurationTo);
+  RUN_TEST(TestZeroDurationFromTo);
+  RUN_TEST(TestStaggeredTemperatureAndBrightness);
+  RUN_TEST(TestSameTimestampCommands);
+
+  return UNITY_END();
+}
+
+}  // namespace tests

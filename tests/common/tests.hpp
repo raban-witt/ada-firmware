@@ -6,6 +6,7 @@ namespace tests {
 [[nodiscard]] int RunInterpolationTests();
 [[nodiscard]] int RunFadeTests();
 [[nodiscard]] int RunParameterTests();
+[[nodiscard]] int RunEngineTests();
 [[nodiscard]] int RunAll();
 
 }  // namespace tests
