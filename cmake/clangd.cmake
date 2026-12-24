@@ -24,6 +24,19 @@ foreach(INCLUDE_DIR IN LISTS ADA_INCLUDE_DIRS)
     endif()
 endforeach()
 
+# light_pwm is header-only. clangd may infer a command without LEDC includes.
+set(ADA_IDF_COMPONENTS "$ENV{IDF_PATH}/components")
+string(APPEND ADA_CLANGD_CONFIG
+    "---\n"
+    "If:\n"
+    "  PathMatch: light_pwm/include/.*\\.hpp\n"
+    "CompileFlags:\n"
+    "  Add:\n"
+    "    - '-I${ADA_IDF_COMPONENTS}/esp_driver_ledc/include'\n"
+    "    - '-I${ADA_IDF_COMPONENTS}/esp_hal_ledc/include'\n"
+    "    - '-I${ADA_IDF_COMPONENTS}/esp_hal_gpio/include'\n"
+)
+
 if(ADA_INCLUDE_DIRS)
     file(CONFIGURE
         OUTPUT "${ADA_COMPONENTS_DIR}/.clangd"

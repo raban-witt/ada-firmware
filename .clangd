@@ -1,3 +1,5 @@
+If:
+  PathExclude: (components/[^/]+/test|tests/(common|host))/.*
 CompileFlags:
   Remove: [-f*, -m*]
   BuiltinHeaders: QueryDriver
@@ -10,12 +12,26 @@ CompileFlags:
 ---
 If:
   PathMatch: (receiver|components)/.*
+  PathExclude: components/[^/]+/test/.*
 CompileFlags:
   CompilationDatabase: receiver/build
 
 ---
 If:
+  PathMatch: (components/[^/]+/test|tests/(common|host))/.*
+CompileFlags:
+  CompilationDatabase: tests/build-host
+
+---
+If:
+  PathMatch: tests/target/.*
+CompileFlags:
+  CompilationDatabase: tests/target/build-esp32s3
+
+---
+If:
   PathMatch: components/.*\.hpp
+  PathExclude: components/[^/]+/test/.*
 CompileFlags:
   Remove: [-x, -std=*]
   Add: [-xc++, -std=gnu++2c]

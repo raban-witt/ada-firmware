@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.22)
 
 project(ada_host_tests LANGUAGES C CXX)
 
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 enable_testing()
 
 include("${CMAKE_CURRENT_LIST_DIR}/../common/sources.cmake")
