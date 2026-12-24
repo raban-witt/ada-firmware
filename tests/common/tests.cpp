@@ -21,6 +21,8 @@ int RunAll() {
   failures += RunResponseTests();
   failures += RunLightStateTests();
   failures += RunLightSetTests();
+  failures += RunFadeToTests();
+  failures += RunFadeFromToTests();
   return failures;
 }
 
