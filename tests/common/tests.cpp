@@ -9,7 +9,9 @@ extern "C" void tearDown() {}
 namespace tests {
 
 int RunAll() {
-  return RunFadeTests();
+  int failures{RunEasingTests()};
+  failures += RunFadeTests();
+  return failures;
 }
 
 }  // namespace tests
