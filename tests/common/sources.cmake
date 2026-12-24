@@ -13,4 +13,6 @@ set(ADA_TEST_SOURCES
     "${ADA_COMPONENTS_DIR}/protocol/test/test_packet.cpp"
     "${ADA_COMPONENTS_DIR}/protocol/test/test_ping.cpp"
     "${ADA_COMPONENTS_DIR}/protocol/test/test_response.cpp"
+    "${ADA_COMPONENTS_DIR}/protocol/test/test_light_state.cpp"
+    "${ADA_COMPONENTS_DIR}/protocol/test/test_set.cpp"
 )

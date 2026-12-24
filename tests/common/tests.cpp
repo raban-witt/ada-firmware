@@ -19,6 +19,8 @@ int RunAll() {
   failures += RunPacketTests();
   failures += RunPingTests();
   failures += RunResponseTests();
+  failures += RunLightStateTests();
+  failures += RunLightSetTests();
   return failures;
 }
 

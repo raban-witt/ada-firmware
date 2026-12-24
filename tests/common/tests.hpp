@@ -12,6 +12,8 @@ namespace tests {
 [[nodiscard]] int RunPacketTests();
 [[nodiscard]] int RunPingTests();
 [[nodiscard]] int RunResponseTests();
+[[nodiscard]] int RunLightStateTests();
+[[nodiscard]] int RunLightSetTests();
 [[nodiscard]] int RunAll();
 
 }  // namespace tests
