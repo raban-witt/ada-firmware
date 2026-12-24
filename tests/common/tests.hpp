@@ -9,6 +9,9 @@ namespace tests {
 [[nodiscard]] int RunEngineTests();
 [[nodiscard]] int RunSerializationTests();
 [[nodiscard]] int RunHeaderTests();
+[[nodiscard]] int RunPacketTests();
+[[nodiscard]] int RunPingTests();
+[[nodiscard]] int RunResponseTests();
 [[nodiscard]] int RunAll();
 
 }  // namespace tests

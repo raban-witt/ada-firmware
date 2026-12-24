@@ -16,6 +16,9 @@ int RunAll() {
   failures += RunEngineTests();
   failures += RunSerializationTests();
   failures += RunHeaderTests();
+  failures += RunPacketTests();
+  failures += RunPingTests();
+  failures += RunResponseTests();
   return failures;
 }
 
