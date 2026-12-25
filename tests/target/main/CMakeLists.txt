@@ -2,7 +2,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../../common/sources.cmake")
 
 idf_component_register(
     SRCS "main.cpp" ${ADA_TEST_SOURCES}
-    PRIV_INCLUDE_DIRS "${ADA_TEST_INCLUDE_DIR}"
+    PRIV_INCLUDE_DIRS "${ADA_TEST_INCLUDE_DIR}" "../../../athom/main"
     PRIV_REQUIRES animation light protocol groups light_pwm unity log
 )
 

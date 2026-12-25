@@ -25,6 +25,7 @@ int RunAll() {
   failures += RunFadeFromToTests();
   failures += RunMembershipTests();
   failures += RunDutyTests();
+  failures += RunProbeTests();
   return failures;
 }
 

@@ -36,6 +36,12 @@ migration-c3:
 	idf.py -C migration -D IDF_TARGET=esp32c3 build
 	wc -c migration/build/ada_migration.bin
 
+.PHONY: athom-c3
+athom-c3:
+	@test -s migration/password.local.hpp || { echo "Missing migration password"; exit 1; }
+	idf.py -C athom -D IDF_TARGET=esp32c3 build
+	wc -c athom/build/ada_athom_test.bin
+
 size: build
 	wc -c controller/build/controller.bin receiver/build/receiver.bin \
 	    receiver/build-esp32c3/receiver.bin
@@ -59,6 +65,7 @@ $(MONITOR_TARGETS):
 	$($(IMAGE)) -p "$(DEVICE_PORT)" monitor
 
 help:
+	@echo "make athom-c3           Build the LB10-12W test app only (no flash)"
 	@echo "make migration-c3       Build C3 migration app only (no flash)"
 	@echo "make / make build       Build all three firmware images"
 	@echo "make size               Build firmware and show binary sizes"

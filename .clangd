@@ -1,8 +1,14 @@
 If:
-  PathExclude: (components/[^/]+/test|tests/(common|host))/.*
+  PathExclude: (athom/test|components/[^/]+/test|tests/(common|host))/.*
 CompileFlags:
   Remove: [-f*, -m*]
   BuiltinHeaders: QueryDriver
+---
+If:
+  PathMatch: athom/main/.*
+CompileFlags:
+  CompilationDatabase: athom/build
+
 ---
 If:
   PathMatch: migration/.*
@@ -24,7 +30,7 @@ CompileFlags:
 
 ---
 If:
-  PathMatch: (components/[^/]+/test|tests/(common|host))/.*
+  PathMatch: (athom/test|components/[^/]+/test|tests/(common|host))/.*
 CompileFlags:
   CompilationDatabase: tests/build-host
 
