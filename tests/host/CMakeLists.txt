@@ -25,6 +25,7 @@ target_include_directories(ada_tests PRIVATE
     "${ADA_COMPONENTS_DIR}/light/include"
     "${ADA_COMPONENTS_DIR}/protocol/include"
     "${ADA_COMPONENTS_DIR}/groups/include"
+    "${ADA_COMPONENTS_DIR}/light_pwm/include"
 )
 target_link_libraries(ada_tests PRIVATE unity)
 
