@@ -14,8 +14,8 @@
 #include <sdkconfig.h>
 
 #include "animation/fade.hpp"
+#include "board.hpp"
 #include "light/engine.hpp"
-#include "light_pwm.hpp"
 #include "protocol/fade.hpp"
 #include "protocol/set.hpp"
 #include "queue.hpp"
@@ -40,13 +40,6 @@ constexpr BaseType_t kTaskCore{0};
 #else
 constexpr BaseType_t kTaskCore{1};
 #endif
-
-using LightDriver = light_pwm::Driver<light_pwm::RgbwPins{
-  .red = GPIO_NUM_4,
-  .green = GPIO_NUM_5,
-  .blue = GPIO_NUM_6,
-  .white = GPIO_NUM_7,
-}>;
 
 esp_raii::Queue<Command, kQueueDepth> output_queue;
 TaskHandle_t output_task{nullptr};
@@ -191,7 +184,7 @@ class Output {
   [[nodiscard]] bool Update(animation::Timestamp now) noexcept {
     const auto state{engine_.StateAt(now)};
 
-    const auto output_result{LightDriver::Write(state)};
+    const auto output_result{board::LightDriver::Write(state)};
     const auto timer_result{frame_timer.SetRunning(engine_.IsAnimating(now))};
 
     if (output_result != ESP_OK) {
@@ -210,7 +203,7 @@ void OutputTask(void*) {
 }  // namespace
 
 esp_err_t Init() noexcept {
-  return LightDriver::Init();
+  return board::LightDriver::Init();
 }
 
 esp_err_t Start() {
