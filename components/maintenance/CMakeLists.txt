@@ -3,13 +3,12 @@ idf_component_register(
         "src/maintenance.cpp"
         "src/power_cycle.cpp"
     INCLUDE_DIRS "include"
-    REQUIRES esp_common
+    REQUIRES esp_common esp_http_server
     PRIV_REQUIRES
         ota
         esp_system
         freertos
         nvs_flash
-        esp_http_server
         esp_app_format
         app_update
         esp_wifi

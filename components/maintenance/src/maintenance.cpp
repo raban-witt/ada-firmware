@@ -22,6 +22,7 @@
 #include <freertos/task.h>
 #include <sdkconfig.h>
 
+#include "maintenance/http.hpp"
 #include "ota.hpp"
 
 namespace maintenance {
@@ -30,7 +31,9 @@ constexpr char kTag[]{"Maintenance"};
 constexpr std::uint8_t kChannel{1};
 constexpr std::uint8_t kMaxConnections{1};
 
-[[nodiscard]] esp_err_t StartAccessPoint(std::string_view password) {
+}  // namespace
+
+esp_err_t StartAccessPoint(std::string_view password) {
   if (password.size() < 8 || password.size() > 63 ||
       password.find('\0') != std::string_view::npos) {
     return ESP_ERR_INVALID_ARG;
@@ -120,6 +123,8 @@ constexpr std::uint8_t kMaxConnections{1};
   return ESP_OK;
 }
 
+namespace {
+
 esp_err_t HandleInfo(httpd_req_t* request) {
   const auto* app{esp_app_get_description()};
   const auto* running{esp_ota_get_running_partition()};
@@ -175,6 +180,8 @@ esp_err_t HandleInfo(httpd_req_t* request) {
 
   return httpd_resp_send(request, response.data(), length);
 }
+
+}  // namespace
 
 esp_err_t HandleUpdate(httpd_req_t* request) {
   ota::Update update;
@@ -246,6 +253,8 @@ esp_err_t HandleUpdate(httpd_req_t* request) {
 
   esp_restart();
 }
+
+namespace {
 
 esp_err_t HandleRollback(httpd_req_t* request) {
   const auto result{esp_ota_mark_app_invalid_rollback()};

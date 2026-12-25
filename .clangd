@@ -5,6 +5,12 @@ CompileFlags:
   BuiltinHeaders: QueryDriver
 ---
 If:
+  PathMatch: migration/.*
+CompileFlags:
+  CompilationDatabase: migration/build
+
+---
+If:
   PathMatch: controller/.*
 CompileFlags:
   CompilationDatabase: controller/build

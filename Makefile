@@ -30,6 +30,12 @@ test-c3 flash-test-c3 monitor-test-c3: IMAGE = TEST_C3
 $(IMAGES):
 	$($(IMAGE)) build
 
+.PHONY: migration-c3
+migration-c3:
+	@python3 migration/password.py
+	idf.py -C migration -D IDF_TARGET=esp32c3 build
+	wc -c migration/build/ada_migration.bin
+
 size: build
 	wc -c controller/build/controller.bin receiver/build/receiver.bin \
 	    receiver/build-esp32c3/receiver.bin
@@ -53,6 +59,7 @@ $(MONITOR_TARGETS):
 	$($(IMAGE)) -p "$(DEVICE_PORT)" monitor
 
 help:
+	@echo "make migration-c3       Build C3 migration app only (no flash)"
 	@echo "make / make build       Build all three firmware images"
 	@echo "make size               Build firmware and show binary sizes"
 	@echo "make test               Build and run host tests"
