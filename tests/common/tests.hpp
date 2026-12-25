@@ -20,6 +20,7 @@ namespace tests {
 [[nodiscard]] int RunDutyTests();
 [[nodiscard]] int RunProbeTests();
 [[nodiscard]] int RunAthomOutputTests();
+[[nodiscard]] int RunAthomSequenceTests();
 [[nodiscard]] int RunAll();
 
 }  // namespace tests

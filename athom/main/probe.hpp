@@ -6,7 +6,7 @@
 #include <string_view>
 
 #include "light/state.hpp"
-#include "output.hpp"
+#include "athom/output.hpp"
 #include "protocol/get.hpp"
 #include "protocol/set.hpp"
 

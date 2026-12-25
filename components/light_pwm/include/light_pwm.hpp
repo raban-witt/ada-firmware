@@ -103,8 +103,21 @@ class Driver {
   }
 
   [[nodiscard]] static esp_err_t Write(const light::State& state) noexcept {
-    const auto duties{Profile::Apply(state)};
-    static_assert(duties.size() == kOutputs.size());
+    return WriteDuties(Profile::Apply(state));
+  }
+
+  template <typename Sequence, typename Wait>
+  [[nodiscard]] static esp_err_t WriteOrdered(
+    const light::State& state, Sequence& sequence, Wait wait
+  ) noexcept {
+    return sequence.Write(Profile::Apply(state), WriteDuties, wait);
+  }
+
+ private:
+  using Duties = decltype(Profile::Apply(light::State{}));
+
+  [[nodiscard]] static esp_err_t WriteDuties(const Duties& duties) noexcept {
+    static_assert(Duties{}.size() == kOutputs.size());
 
     constexpr auto mode{kTimerConfig.speed_mode};
 

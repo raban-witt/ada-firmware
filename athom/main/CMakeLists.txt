@@ -14,6 +14,7 @@ idf_component_register(
         freertos
         light
         light_pwm
+        athom_board
         protocol
 )
 

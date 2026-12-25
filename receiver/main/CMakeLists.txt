@@ -9,6 +9,7 @@ idf_component_register(
         animation
         light
         light_pwm
+        athom_board
         groups
         esp_driver_gptimer
         esp_timer
@@ -22,3 +23,7 @@ idf_component_register(
         nvs_flash
         log
 )
+
+if(ADA_RECEIVER_BOARD STREQUAL "athom")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE ADA_RECEIVER_ATHOM=1)
+endif()

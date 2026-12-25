@@ -1,10 +1,18 @@
-# P5.2.6.4b · Athom-Ausgabeprofil
+# P5.2.6.5 · Athom-Ausgabeprofil
 
 Die Test-App verwendet 13 Bit. Ihre Einzelimpulse bleiben auf 1/256 der
 Periode begrenzt (32 von 8192 Takten). Die Zeitgrenzen bleiben erhalten.
-Das Board wählt für die kommende Receiver-Integration mit
-`board::ReceiverProfile` das Referenzprofil. In 4b wird es auf dem Host
-getestet. Der reguläre Receiver verwendet weiterhin das Breadboard.
+Das neue Build-Ziel `make receiver-athom-c3` setzt
+`ADA_RECEIVER_BOARD=athom` und verwendet ein eigenes Build-Verzeichnis
+mit eigener sdkconfig. Die beiden bisherigen Receiver-Ziele verwenden
+weiterhin das Breadboard. Eine unbekannte Variante oder Athom auf einem
+anderen Chip als dem C3 bricht die Konfiguration ab.
+
+Pinbelegung und Profile liegen in `components/athom_board`.
+Die Test-App verwendet `PulseProfile`. Der reguläre Athom-Receiver
+wählt über `board::ReceiverProfile` das `ReferenceProfile`. Eine einmalige
+SET-Anforderung kann dort dauerhaft Licht einschalten. Die Test-App
+und die Migration bleiben separate Images.
 
 `light_pwm::Timer<Bits>` leitet die ganzzahlige LEDC-Zielfrequenz aus
 80.000.000 Hz geteilt durch 2^Bits ab. Bei Teiler 1 ergeben sich für Athom
@@ -47,11 +55,23 @@ explizit löschen. Für einen Fade zwischen RGB und Weiß zunächst auf null
 ausblenden und dann die neue Gruppe einblenden. Bei direkter Interpolation
 wären die gemischten Zwischenzustände dunkel.
 
-Die Grenzwerte gelten für vollständige Frames. Vor Hardwarebetrieb muss
-der Treiber beim Gruppenwechsel zuerst die alte Gruppe nachweislich
-abschalten. Auch beim Weißwechsel die sinkenden Kanäle vor den steigenden
-übernehmen. Die wirksame Übernahme am PWM-Periodenrand und Fehler beim
-Schreiben berücksichtigen. Keine Erhöhung nach fehlgeschlagener Absenkung.
+Vor einer Erhöhung schreibt `athom::Sequence` zuerst das kanalweise
+Minimum aus altem und neuem Frame, sofern ein Kanal sinkt. Bei einem
+Gruppenwechsel ist dieser Zwischenzustand dunkel. Beim Wechsel der
+Farbtemperatur sinkt zuerst der bisher stärker angesteuerte Weißkanal.
+
+Nach jeder Absenkung wartet der Output-Task mit `esp_timer_get_time()`
+eine aufgerundete PWM-Periode plus eine Mikrosekunde (104 µs). Das gilt
+auch für ein separates AUS unmittelbar vor dem nächsten Befehl. Die
+Wartezeit ist aktiv und belegt bei 500 Absenkungen pro Sekunde etwa
+5,2 % einer CPU ohne weiteren Treiberaufwand. Es gibt keine optische
+Rückmeldung. Die Umschaltung ist noch an der Hardware zu prüfen.
+
+Bei einem Schreibfehler wird ein Null-Frame angefordert und der Fehler
+weitergegeben. Misslingt auch das Abschalten, bleibt die Ausgabe
+unbekannt. Vor jeder erneuten Erhöhung muss ein Null-Frame erfolgreich
+geschrieben und die Wartezeit eingehalten werden. Ein Hardwaredefekt
+kann das Abschalten trotzdem verhindern.
 
 ## Späteres Messprofil
 

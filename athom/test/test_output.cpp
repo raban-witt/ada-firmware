@@ -2,7 +2,7 @@
 
 #include <unity.h>
 
-#include "output.hpp"
+#include "athom/output.hpp"
 #include "tests.hpp"
 
 namespace tests {

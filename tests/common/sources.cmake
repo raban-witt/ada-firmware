@@ -21,4 +21,5 @@ set(ADA_TEST_SOURCES
     "${ADA_COMPONENTS_DIR}/light_pwm/test/test_duty.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../../athom/test/test_probe.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../../athom/test/test_output.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../athom/test/test_sequence.cpp"
 )

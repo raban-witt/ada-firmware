@@ -1,7 +1,7 @@
 # ADA · LB10-12W · P5.2.6.4a
 
-Dieses eigenständige ESP32-C3-Projekt dient der Inbetriebnahme. Der normale
-Receiver, die Migration und die Firmware des S3-Controllers bleiben unverändert.
+Dieses eigenständige ESP32-C3-Projekt dient der Inbetriebnahme. Die
+Test-App und der reguläre Receiver verwenden dieselbe Pinbelegung.
 Das Projekt verwendet den ADA-PWM-Treiber und das bestehende Wartungs-WLAN.
 Es gibt keine automatische Lichtsequenz und keinen Upload-Endpunkt im Test.
 
@@ -11,6 +11,20 @@ Es gibt keine automatische Lichtsequenz und keinen Upload-Endpunkt im Test.
 
 Die Test-App verwendet nun 13 Bit und denselben maximalen Tastgrad wie in 4a.
 Für die Änderung des Profils in 4b ist kein Upload erforderlich.
+
+## P5.2.6.5 · Separater Receiver-Build
+
+`make receiver-athom-c3` baut den regulären ESP32-C3-Receiver mit dem
+Referenzprofil in `receiver/build-athom-c3/ada_athom_rx.bin`. Das Ziel
+ist in `make check` enthalten und zeigt die Dateigröße separat an.
+`make size` bleibt für die drei bisherigen Images vergleichbar.
+
+**Dieses Receiver-Image in P5.2.6.5 noch nicht hochladen.**
+Es verarbeitet echte SET- und Fade-Befehle ohne Impulsabschaltung.
+Das Wartungspasswort ist noch ein Platzhalter. Die Integration von
+Wartungszugang und Rückkehr zur Migration folgt in P5.2.6.6.
+
+Die folgenden Schritte gelten ausschließlich für die Test-App aus 4a.
 
 ## 1. Bauen und prüfen
 
@@ -25,7 +39,7 @@ esptool image-info athom/build/ada_athom_test.bin
 Der Build verwendet das bestehende lokale Passwort aus
 `migration/password.local.hpp`. Bei fehlender Datei das bisherige Passwort
 wiederherstellen. Die Binärdatei enthält das Passwort und bleibt privat.
-Erwartet werden 125 registrierte Tests einschließlich zehn Tests für das Ausgabeprofil.
+Erwartet werden 131 registrierte Tests, davon sechs für den Kanalwechsel.
 Im Image-Report Projekt `ada_athom_test`, ESP32-C3, korrekte Prüfsumme und
 gültigen Hash prüfen. Die Datei darf höchstens 1.572.864 Bytes groß sein.
 

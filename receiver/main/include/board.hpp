@@ -1,5 +1,11 @@
 #pragma once
 
+#if defined(ADA_RECEIVER_ATHOM)
+
+#include "athom_driver.hpp"
+
+#else
+
 #include <hal/gpio_types.h>
 
 #include "light_pwm.hpp"
@@ -17,3 +23,5 @@ inline constexpr light_pwm::RgbwPins kLightPins{
 using LightDriver = light_pwm::Driver<kLightPins>;
 
 }  // namespace board
+
+#endif
