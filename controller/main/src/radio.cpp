@@ -109,16 +109,16 @@ bool Send(const protocol::LightCommand& command) {
   );
 }
 
-void Discover() {
+std::optional<std::uint32_t> Discover() {
   if (state == State::Fault) {
     ESP_LOGE(kTag, "Reset S3 before retrying");
-    return;
+    return {};
   }
   if (HasTarget()) {
     if (esp_now_del_peer(target.data()) != ESP_OK) {
       state = State::Fault;
       ESP_LOGE(kTag, "Cannot remove peer. Reset S3.");
-      return;
+      return {};
     }
     state = State::Idle;
   }
@@ -128,7 +128,7 @@ void Discover() {
   }
   overflow.store(false);
   if (!Transmit(espnow::kBroadcastMac, protocol::Ping{})) {
-    return;
+    return {};
   }
   vTaskDelay(pdMS_TO_TICKS(600));
   bool found{};
@@ -138,34 +138,29 @@ void Discover() {
     }
     if (found && reply.source != target) {
       ESP_LOGE(kTag, "Multiple receivers. No target selected.");
-      return;
+      return {};
     }
     target = reply.source;
     found = true;
   }
   if (overflow.load()) {
     ESP_LOGW(kTag, "Reply queue overflow. No target selected.");
-    return;
+    return {};
   }
   if (!found) {
     ESP_LOGW(kTag, "No PING reply. Light commands locked.");
-    return;
+    return {};
   }
   esp_now_peer_info_t peer{};
   peer.ifidx = WIFI_IF_STA;
   std::ranges::copy(target, peer.peer_addr);
   if (esp_now_add_peer(&peer) != ESP_OK) {
     ESP_LOGE(kTag, "Cannot register target");
-    return;
+    return {};
   }
   state = State::Ready;
-  ESP_LOGI(
-    kTag,
-    "PING OK. Peer suffix %02X%02X%02X",
-    static_cast<unsigned>(target[3]),
-    static_cast<unsigned>(target[4]),
-    static_cast<unsigned>(target[5])
-  );
+  return (std::uint32_t{target[3]} << 16) |
+         (std::uint32_t{target[4]} << 8) | target[5];
 }
 
 }  // namespace controller::radio

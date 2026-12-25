@@ -30,6 +30,7 @@ int RunAll() {
   failures += RunAthomSequenceTests();
   failures += RunAthomSessionTests();
   failures += RunAthomCommandTests();
+  failures += RunSerialTests();
   return failures;
 }
 

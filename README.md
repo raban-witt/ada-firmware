@@ -78,6 +78,48 @@ locks further sends until reset. A successful callback does not confirm
 optical output. The manual steps use relative delays and have no synchronized
 execution time.
 
+### USB serial probe (macOS)
+
+Use the existing S3 console at 115200 baud, 8N1. Close the IDF monitor
+with Ctrl+] first. Only one program may own the port. Run this from
+the repository root with the actual CONTROLLER_PORT from Makefile.local.
+
+```sh
+python3 tools/ada.py /dev/cu.usbserial-...
+```
+
+The Python 3.9+ probe uses the standard library. Opening the console may
+reset the S3. Wait for startup, then enter `ping`. Verify the six hex digits
+against ADA-Maintenance-XXXXXX before entering `fade`, `cut` or `to`.
+Allow three seconds between light commands. Enter `quit` to close.
+For receiver activation and recovery see [SET-FADE](athom/SET-FADE.md).
+
+The same input loop accepts bare monitor commands and tagged requests.
+A tag is @ followed by eight lowercase hex digits and one space before
+the command. Lines end in CR, LF or CRLF. Empty lines, malformed tags
+and lines over 32 bytes are discarded. Bare commands get the prefix ADA.
+
+```text
+@00000001 ping
+@00000001 OK PONG ABCDEF
+@00000002 fade
+@00000002 OK SENT
+@00000003 cut
+@00000003 ERR COOLDOWN
+```
+
+Only one request may be outstanding. The probe ignores logs and unrelated
+tags. On disconnect or timeout (4 s), reopen and ping again. Never replay
+a light command automatically. A command may already have taken effect.
+ERR DISCOVERY means no unique peer was selected. ERR NO_TARGET requires
+another ping. For ERR SEND check the link and reset the S3 if a transmit
+callback was lost. ERR UNKNOWN indicates an unsupported command.
+
+Times measure the full request and reply, including the discovery window,
+follow-up delays and radio callbacks. OK SENT confirms that all sends
+reported success at the sender. A receiver may still reject a command.
+This diagnostic format makes no timing guarantees for show playback.
+
 ### Receivers
 
 The breadboard uses station mode and the Athom receiver uses its maintenance

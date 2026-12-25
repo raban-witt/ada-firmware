@@ -23,6 +23,7 @@ namespace tests {
 [[nodiscard]] int RunAthomSequenceTests();
 [[nodiscard]] int RunAthomSessionTests();
 [[nodiscard]] int RunAthomCommandTests();
+[[nodiscard]] int RunSerialTests();
 [[nodiscard]] int RunAll();
 
 }  // namespace tests

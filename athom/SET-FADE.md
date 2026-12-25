@@ -57,7 +57,7 @@ Enter abschicken. Die Eingabe wird eventuell nicht angezeigt.
 
 1. `ping` sendet einen Broadcast und sammelt etwa 600 ms lang Antworten.
    Bei keiner oder mehreren erkannten Quellen bleiben Lichtbefehle gesperrt.
-   Die sechs Hexziffern hinter `PING OK` müssen mit dem Ende des Namens
+   Die sechs Hexziffern hinter `ADA OK PONG` müssen mit dem Ende des Namens
    `ADA-Maintenance-XXXXXX` übereinstimmen. Sonst abbrechen.
 2. `fade` sendet ein LIGHT_FADE_FROM_TO an diese MAC-Adresse. Erwartet
    wird ein schwacher roter Impuls mit linearem Ausblenden über 500 ms.
