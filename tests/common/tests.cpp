@@ -28,6 +28,8 @@ int RunAll() {
   failures += RunProbeTests();
   failures += RunAthomOutputTests();
   failures += RunAthomSequenceTests();
+  failures += RunAthomSessionTests();
+  failures += RunAthomCommandTests();
   return failures;
 }
 

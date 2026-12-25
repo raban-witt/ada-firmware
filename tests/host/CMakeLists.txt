@@ -28,6 +28,7 @@ target_include_directories(ada_tests PRIVATE
     "${ADA_COMPONENTS_DIR}/light_pwm/include"
     "${ADA_COMPONENTS_DIR}/athom_board/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../athom/main"
+    "${CMAKE_CURRENT_LIST_DIR}/../../controller/main/include"
 )
 target_link_libraries(ada_tests PRIVATE unity)
 

@@ -22,4 +22,6 @@ set(ADA_TEST_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/../../athom/test/test_probe.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../../athom/test/test_output.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../../athom/test/test_sequence.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../athom/test/test_session.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../athom/test/test_commands.cpp"
 )
