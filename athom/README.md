@@ -5,6 +5,13 @@ Receiver, die Migration und die Firmware des S3-Controllers bleiben unverändert
 Das Projekt verwendet den ADA-PWM-Treiber und das bestehende Wartungs-WLAN.
 Es gibt keine automatische Lichtsequenz und keinen Upload-Endpunkt im Test.
 
+## P5.2.6.4b · Ausgabeprofil für den Receiver
+
+[Referenzprofil und spätere Leistungsmessung](OUTPUT.md)
+
+Die Test-App verwendet nun 13 Bit und denselben maximalen Tastgrad wie in 4a.
+Für die Änderung des Profils in 4b ist kein Upload erforderlich.
+
 ## 1. Bauen und prüfen
 
 Im ESP-IDF-Terminal im ADA-Projektverzeichnis ausführen.
@@ -18,7 +25,7 @@ esptool image-info athom/build/ada_athom_test.bin
 Der Build verwendet das bestehende lokale Passwort aus
 `migration/password.local.hpp`. Bei fehlender Datei das bisherige Passwort
 wiederherstellen. Die Binärdatei enthält das Passwort und bleibt privat.
-Erwartet werden 115 registrierte Tests einschließlich sechs neuer Fälle.
+Erwartet werden 125 registrierte Tests einschließlich zehn Tests für das Ausgabeprofil.
 Im Image-Report Projekt `ada_athom_test`, ESP32-C3, korrekte Prüfsumme und
 gültigen Hash prüfen. Die Datei darf höchstens 1.572.864 Bytes groß sein.
 
@@ -92,7 +99,7 @@ lässt sich so nicht messen. Bei vertauschten Weißkanälen Zuordnung im
 Athom-Profil korrigieren. Das Breadboard-Profil bleibt unverändert.
 
 Der Test erlaubt genau einen von fünf PWM-Werten ungleich null, höchstens
-64 von 16383 (ca. 0,39 % Tastgrad bei 4 kHz). Nach ca. 500 ms schreibt er
+32 von 8192 Takten (ca. 0,39 % bei rund 9,766 kHz). Nach ca. 500 ms schreibt er
 Nullen. Ein zusätzlicher Softwaretimer fordert nach einer Sekunde einen
 Neustart an, falls die Abschaltung hängt. Das ist keine elektrische
 Schutzeinrichtung. Die Begrenzung ist ein Testwert, keine Herstellerfreigabe

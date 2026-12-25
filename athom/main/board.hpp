@@ -3,6 +3,7 @@
 #include <hal/gpio_types.h>
 
 #include "light_pwm.hpp"
+#include "output.hpp"
 
 namespace board {
 
@@ -15,6 +16,9 @@ inline constexpr light_pwm::RgbCctPins kLightPins{
   .cold_white = GPIO_NUM_3,
 };
 
-using LightDriver = light_pwm::Driver<kLightPins>;
+// Only the receiver uses this profile. The probe retains its pulse limits.
+using ReceiverProfile = athom::ReferenceProfile;
+
+using LightDriver = light_pwm::Driver<kLightPins, athom::PulseProfile>;
 
 }  // namespace board

@@ -6,7 +6,7 @@
 #include <string_view>
 
 #include "light/state.hpp"
-#include "light_pwm/duty.hpp"
+#include "output.hpp"
 #include "protocol/get.hpp"
 #include "protocol/set.hpp"
 
@@ -15,7 +15,6 @@ namespace probe {
 inline constexpr protocol::PacketId kPingId{0xABCD};
 inline constexpr protocol::PacketId kSetId{0xABCE};
 inline constexpr light::Intensity kLevel{256};
-inline constexpr std::uint32_t kDutyLimit{64};
 
 [[nodiscard]] constexpr std::optional<light::State>
 PulseState(std::string_view name) noexcept {
@@ -38,17 +37,7 @@ PulseState(std::string_view name) noexcept {
 }
 
 [[nodiscard]] constexpr bool IsSinglePulse(const light::State& state) noexcept {
-  bool active{};
-  for (const auto duty : light_pwm::RgbCctDuties(state)) {
-    if (duty == 0) {
-      continue;
-    }
-    if (active || duty > kDutyLimit) {
-      return false;
-    }
-    active = true;
-  }
-  return active;
+  return athom::PulseProfile::Apply(state) != athom::Duties{};
 }
 
 enum class Event { Ignore, Ping, Red };

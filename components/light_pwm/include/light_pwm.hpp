@@ -11,22 +11,11 @@
 
 #include "light/state.hpp"
 #include "light_pwm/duty.hpp"
+#include "light_pwm/timer.hpp"
 
 namespace light_pwm {
 
 namespace detail {
-inline constexpr auto kTimerConfig{[] {
-  ledc_timer_config_t config{};
-
-  config.speed_mode = LEDC_LOW_SPEED_MODE;
-  config.duty_resolution = static_cast<ledc_timer_bit_t>(kDutyResolution);
-  config.timer_num = LEDC_TIMER_0;
-  config.freq_hz = 4000;
-  config.clk_cfg = LEDC_AUTO_CLK;
-
-  return config;
-}()};
-
 inline constexpr std::array kChannels{
   LEDC_CHANNEL_0,
   LEDC_CHANNEL_1,
@@ -56,19 +45,47 @@ template <typename T>
 concept Pins = std::same_as<T, RgbwPins> || std::same_as<T, RgbCctPins>;
 
 template <Pins auto pins>
+struct DefaultProfile {
+  using PwmTimer = Timer<kDutyResolution>;
+
+  [[nodiscard]] static constexpr auto Apply(const light::State& state) noexcept {
+    if constexpr (std::same_as<decltype(pins), RgbCctPins>) {
+      return RgbCctDuties(state);
+    } else {
+      return RgbwDuties(state);
+    }
+  }
+};
+
+template <Pins auto pins, typename Profile = DefaultProfile<pins>>
 class Driver {
+  using TimerConfig = typename Profile::PwmTimer;
+
+  static constexpr auto kTimerConfig{[] {
+    ledc_timer_config_t config{};
+
+    config.speed_mode = LEDC_LOW_SPEED_MODE;
+    config.duty_resolution =
+      static_cast<ledc_timer_bit_t>(TimerConfig::kDutyResolution);
+    config.timer_num = LEDC_TIMER_0;
+    config.freq_hz = TimerConfig::kFrequencyHz;
+    config.clk_cfg = LEDC_AUTO_CLK;
+
+    return config;
+  }()};
+
  public:
   Driver() = delete;
 
   [[nodiscard]] static esp_err_t Init() noexcept {
-    if (const auto result{ledc_timer_config(&detail::kTimerConfig)};
+    if (const auto result{ledc_timer_config(&kTimerConfig)};
         result != ESP_OK) {
       return result;
     }
 
     ledc_channel_config_t channel{};
-    channel.speed_mode = detail::kTimerConfig.speed_mode;
-    channel.timer_sel = detail::kTimerConfig.timer_num;
+    channel.speed_mode = kTimerConfig.speed_mode;
+    channel.timer_sel = kTimerConfig.timer_num;
     channel.duty = 0;
 
     for (std::size_t i{}; i < kOutputs.size(); ++i) {
@@ -86,15 +103,10 @@ class Driver {
   }
 
   [[nodiscard]] static esp_err_t Write(const light::State& state) noexcept {
-    const auto duties{[&state] {
-      if constexpr (kIsRgbCct) {
-        return RgbCctDuties(state);
-      } else {
-        return RgbwDuties(state);
-      }
-    }()};
+    const auto duties{Profile::Apply(state)};
+    static_assert(duties.size() == kOutputs.size());
 
-    constexpr auto mode{detail::kTimerConfig.speed_mode};
+    constexpr auto mode{kTimerConfig.speed_mode};
 
     // Prepare changed channels
     for (std::size_t i{}; i < duties.size(); ++i) {
@@ -151,7 +163,7 @@ class Driver {
       };
     }
   }()};
-  static constexpr std::uint32_t kInvalidDuty{kMaxDuty + 1u};
+  static constexpr std::uint32_t kInvalidDuty{TimerConfig::kPeriodTicks};
   inline static std::array<std::uint32_t, kOutputs.size()> previous_duties_{};
 };
 

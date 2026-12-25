@@ -26,7 +26,7 @@
 namespace {
 
 static_assert(sizeof(kPassword) == 33);
-static_assert(light_pwm::kMaxDuty == 16383);
+static_assert(athom::PulseProfile::kDutyLimit == 32);
 
 constexpr std::int64_t kRadioWindowUs{20'000'000};
 constexpr std::int64_t kCooldownUs{2'000'000};

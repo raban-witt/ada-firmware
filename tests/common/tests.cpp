@@ -26,6 +26,7 @@ int RunAll() {
   failures += RunMembershipTests();
   failures += RunDutyTests();
   failures += RunProbeTests();
+  failures += RunAthomOutputTests();
   return failures;
 }
 

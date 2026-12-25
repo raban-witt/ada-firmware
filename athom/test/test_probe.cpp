@@ -27,9 +27,9 @@ void TestProbeChannels() {
     const auto state{probe::PulseState(kNames[i])};
     TEST_ASSERT_TRUE(state.has_value());
     TEST_ASSERT_TRUE(probe::IsSinglePulse(*state));
-    const auto duties{light_pwm::RgbCctDuties(*state)};
+    const auto duties{athom::PulseProfile::Apply(*state)};
     for (std::size_t j{}; j < duties.size(); ++j) {
-      TEST_ASSERT_EQUAL_UINT32(i == j ? 64 : 0, duties[j]);
+      TEST_ASSERT_EQUAL_UINT32(i == j ? 32 : 0, duties[j]);
     }
   }
 }
@@ -50,7 +50,7 @@ void TestProbeRejectsMultipleOutputs() {
 
 void TestProbeRejectsDarkAndExcessiveOutputs() {
   TEST_ASSERT_FALSE(probe::IsSinglePulse({}));
-  TEST_ASSERT_FALSE(probe::IsSinglePulse({.red = 260}));
+  TEST_ASSERT_FALSE(probe::IsSinglePulse({.red = 264}));
   TEST_ASSERT_FALSE(probe::IsSinglePulse({.red = 65535, .brightness = 8192}));
 }
 
