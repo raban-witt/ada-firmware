@@ -16,6 +16,7 @@ namespace tests {
 [[nodiscard]] int RunLightSetTests();
 [[nodiscard]] int RunFadeToTests();
 [[nodiscard]] int RunFadeFromToTests();
+[[nodiscard]] int RunMembershipTests();
 [[nodiscard]] int RunAll();
 
 }  // namespace tests

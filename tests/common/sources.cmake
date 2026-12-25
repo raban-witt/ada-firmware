@@ -17,4 +17,5 @@ set(ADA_TEST_SOURCES
     "${ADA_COMPONENTS_DIR}/protocol/test/test_set.cpp"
     "${ADA_COMPONENTS_DIR}/protocol/test/test_fade_to.cpp"
     "${ADA_COMPONENTS_DIR}/protocol/test/test_fade_from_to.cpp"
+    "${ADA_COMPONENTS_DIR}/groups/test/test_membership.cpp"
 )

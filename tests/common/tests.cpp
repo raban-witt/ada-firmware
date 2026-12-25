@@ -23,6 +23,7 @@ int RunAll() {
   failures += RunLightSetTests();
   failures += RunFadeToTests();
   failures += RunFadeFromToTests();
+  failures += RunMembershipTests();
   return failures;
 }
 
