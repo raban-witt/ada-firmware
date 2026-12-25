@@ -41,7 +41,7 @@ constexpr BaseType_t kTaskCore{0};
 constexpr BaseType_t kTaskCore{1};
 #endif
 
-esp_raii::Queue<Command, kQueueDepth> output_queue;
+esp_raii::Queue<protocol::LightCommand, kQueueDepth> output_queue;
 TaskHandle_t output_task{nullptr};
 
 class FrameTimer {
@@ -148,7 +148,7 @@ class Output {
   light::Engine engine_{};
 
   void ProcessCommands(animation::Timestamp now) noexcept {
-    Command command{};
+    protocol::LightCommand command{};
 
     for (UBaseType_t i{}; i < kQueueDepth && output_queue.Receive(command, 0);
          ++i) {
@@ -226,7 +226,7 @@ esp_err_t Start() {
   return ESP_OK;
 }
 
-bool Submit(const Command& command) noexcept {
+bool Submit(const protocol::LightCommand& command) noexcept {
   if (!output_queue.Send(command, 0)) {
     return false;
   }

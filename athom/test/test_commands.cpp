@@ -1,18 +1,17 @@
 #include <unity.h>
 
 #include "athom/output.hpp"
-#include "athom_test.hpp"
+#include "controller/manual.hpp"
 #include "light/engine.hpp"
 #include "tests.hpp"
 
 namespace tests {
 namespace {
 
-using athom_test::Action;
-using athom_test::kFade;
-using athom_test::kOff;
-using athom_test::kShorten;
-using athom_test::Parse;
+using controller::manual::kFade;
+using controller::manual::kOff;
+using controller::manual::kShorten;
+using controller::manual::Steps;
 
 void StartFade(light::Engine& engine) {
   engine.FromTo(
@@ -20,14 +19,39 @@ void StartFade(light::Engine& engine) {
   );
 }
 
-void TestManualCommands() {
-  TEST_ASSERT_TRUE(Parse("ping") == Action::Ping);
-  TEST_ASSERT_TRUE(Parse("fade") == Action::Fade);
-  TEST_ASSERT_TRUE(Parse("cut") == Action::Cut);
-  TEST_ASSERT_TRUE(Parse("to") == Action::Shorten);
-  TEST_ASSERT_TRUE(Parse("") == Action::Invalid);
-  TEST_ASSERT_TRUE(Parse("fade 2") == Action::Invalid);
-  TEST_ASSERT_TRUE(Parse("on") == Action::Invalid);
+void TestManualCommandsRequireExactInput() {
+  TEST_ASSERT_TRUE(Steps("fade 2").empty());
+  TEST_ASSERT_TRUE(Steps("on").empty());
+  TEST_ASSERT_TRUE(Steps("FADE").empty());
+}
+
+void TestNoImplicitLightCommand() {
+  TEST_ASSERT_TRUE(Steps("").empty());
+  TEST_ASSERT_TRUE(Steps("ping").empty());
+  TEST_ASSERT_TRUE(Steps("unknown").empty());
+}
+
+void TestManualFadeStartsOnce() {
+  const auto steps{Steps("fade")};
+  TEST_ASSERT_EQUAL_UINT32(1, steps.size());
+  TEST_ASSERT_EQUAL_UINT32(0, steps[0].delay_ms);
+  TEST_ASSERT_TRUE(steps[0].command == protocol::LightCommand{kFade});
+}
+
+void TestManualCutSendsOff() {
+  const auto steps{Steps("cut")};
+  TEST_ASSERT_EQUAL_UINT32(2, steps.size());
+  TEST_ASSERT_TRUE(steps[0].command == protocol::LightCommand{kFade});
+  TEST_ASSERT_EQUAL_UINT32(150, steps[1].delay_ms);
+  TEST_ASSERT_TRUE(steps[1].command == protocol::LightCommand{kOff});
+}
+
+void TestManualToShortensFade() {
+  const auto steps{Steps("to")};
+  TEST_ASSERT_EQUAL_UINT32(2, steps.size());
+  TEST_ASSERT_TRUE(steps[0].command == protocol::LightCommand{kFade});
+  TEST_ASSERT_EQUAL_UINT32(150, steps[1].delay_ms);
+  TEST_ASSERT_TRUE(steps[1].command == protocol::LightCommand{kShorten});
 }
 
 void TestRedFadeWithoutFollowUp() {
@@ -83,7 +107,11 @@ void TestFollowUpsCannotLightDarkReceiver() {
 int RunAthomCommandTests() {
   UNITY_BEGIN();
 
-  RUN_TEST(TestManualCommands);
+  RUN_TEST(TestManualCommandsRequireExactInput);
+  RUN_TEST(TestNoImplicitLightCommand);
+  RUN_TEST(TestManualFadeStartsOnce);
+  RUN_TEST(TestManualCutSendsOff);
+  RUN_TEST(TestManualToShortensFade);
   RUN_TEST(TestRedFadeWithoutFollowUp);
   RUN_TEST(TestSetInterruptsFade);
   RUN_TEST(TestFadeToContinuesFromCurrentLevel);

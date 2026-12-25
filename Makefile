@@ -4,11 +4,7 @@ unexport IDF_TARGET
 
 -include Makefile.local
 
-CONTROLLER = idf.py -C controller -D IDF_TARGET=esp32s3 -D ADA_ATHOM_TEST=OFF
-CONTROLLER_ATHOM = idf.py -C controller -B "$(CURDIR)/controller/build-athom" \
-    -D IDF_TARGET=esp32s3 -D ADA_ATHOM_TEST=ON
-CONTROLLER_ATHOM_PORT = $(CONTROLLER_PORT)
-CONTROLLER_ATHOM_MAC = $(CONTROLLER_MAC)
+CONTROLLER = idf.py -C controller -D IDF_TARGET=esp32s3
 RECEIVER_S3 = idf.py -C receiver -D IDF_TARGET=esp32s3 -D ADA_RECEIVER_BOARD=breadboard
 RECEIVER_C3 = idf.py -C receiver -B "$(CURDIR)/receiver/build-esp32c3" \
     -D ADA_RECEIVER_BOARD=breadboard \
@@ -19,7 +15,7 @@ TEST_S3 = idf.py -C tests/target -B "$(CURDIR)/tests/target/build-esp32s3" \
 TEST_C3 = idf.py -C tests/target -B "$(CURDIR)/tests/target/build-esp32c3" \
     -D IDF_TARGET=esp32c3 -D SDKCONFIG="$(CURDIR)/tests/target/sdkconfig.esp32c3"
 
-IMAGES := controller controller-athom receiver-s3 receiver-c3 test-s3 test-c3
+IMAGES := controller receiver-s3 receiver-c3 test-s3 test-c3
 FLASH_TARGETS := $(addprefix flash-,$(IMAGES))
 MONITOR_TARGETS := $(addprefix monitor-,$(IMAGES))
 
@@ -28,7 +24,6 @@ MONITOR_TARGETS := $(addprefix monitor-,$(IMAGES))
 build: controller receiver-s3 receiver-c3
 
 controller flash-controller monitor-controller: IMAGE = CONTROLLER
-controller-athom flash-controller-athom monitor-controller-athom: IMAGE = CONTROLLER_ATHOM
 receiver-s3 flash-receiver-s3 monitor-receiver-s3: IMAGE = RECEIVER_S3
 receiver-c3 flash-receiver-c3 monitor-receiver-c3: IMAGE = RECEIVER_C3
 test-s3 flash-test-s3 monitor-test-s3: IMAGE = TEST_S3
@@ -65,7 +60,7 @@ test:
 	cmake --build tests/build-host
 	ctest --test-dir tests/build-host --output-on-failure --no-tests=error
 
-check: test build test-s3 test-c3 receiver-athom-c3 controller-athom
+check: test build test-s3 test-c3 receiver-athom-c3
 
 DEVICE_PORT = $(if $(PORT),$(PORT),$($(IMAGE)_PORT))
 DEVICE_MAC = $($(IMAGE)_MAC)
@@ -79,14 +74,13 @@ $(MONITOR_TARGETS):
 	$($(IMAGE)) -p "$(DEVICE_PORT)" monitor
 
 help:
-	@echo "make controller-athom   Build S3 manual SET/Fade test (no flash)"
 	@echo "make receiver-athom-c3  Build the Athom receiver only (no flash)"
 	@echo "make athom-c3           Build the LB10-12W test app only (no flash)"
 	@echo "make migration-c3       Build C3 migration app only (no flash)"
 	@echo "make / make build       Build all three firmware images"
 	@echo "make size               Build firmware and show binary sizes"
 	@echo "make test               Build and run host tests"
-	@echo "make check              Run host tests and build all seven images"
+	@echo "make check              Run host tests and build all six images"
 	@echo "make <image>            Build one image"
 	@echo "make flash-<image>      Check MAC and flash application only"
 	@echo "make monitor-<image>    Open serial monitor"

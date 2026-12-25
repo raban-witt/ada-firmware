@@ -2,5 +2,6 @@
   "idf.openOcdConfigs": [
     "board/esp32s3-builtin.cfg"
   ],
-  "idf.port": "detect"
+  "idf.port": "detect",
+  "idf.currentSetup": "/Users/raban/Documents/Coding/.espressif/v6.1.1/esp-idf"
 }

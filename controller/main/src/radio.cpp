@@ -1,27 +1,26 @@
+#include "controller/radio.hpp"
+
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
-#include <string_view>
+#include <variant>
 
 #include <esp_err.h>
 #include <esp_log.h>
 #include <esp_netif.h>
 #include <esp_now.h>
-#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <nvs_flash.h>
-#include <unistd.h>
 
-#include "athom_test.hpp"
 #include "espnow.hpp"
+#include "protocol.hpp"
 #include "queue.hpp"
 
+namespace controller::radio {
 namespace {
 
-using athom_test::Action;
-
-constexpr char kTag[]{"AthomTest"};
+constexpr char kTag[]{"Radio"};
 using Address = espnow::MacAddress;
 
 struct Reply {
@@ -29,14 +28,16 @@ struct Reply {
   protocol::PacketId id;
 };
 
-esp_raii::Queue<Reply, 8> replies;
+constexpr unsigned kReplyDepth{8};
+esp_raii::Queue<Reply, kReplyDepth> replies;
 esp_raii::Queue<bool, 1> sent;
 
+enum class State { Idle, Ready, Fault };
+
 Address target{};
-bool paired{};
-bool fault{};
+State state{State::Idle};
 protocol::PacketId packet_id{0xAC00};
-std::int64_t available{};
+std::atomic<bool> overflow{};
 
 void OnSent(const esp_now_send_info_t*, esp_now_send_status_t status) noexcept {
   (void)sent.Send(status == ESP_NOW_SEND_SUCCESS);
@@ -54,12 +55,14 @@ void OnReceive(
     protocol::DecodeHeader(packet.payload().first<protocol::kHeaderLength>())
   };
   if (header && header->command_id == protocol::CommandId::ResponseOk) {
-    (void)replies.Send({packet.source, header->packet_id});
+    if (!replies.Send({packet.source, header->packet_id})) {
+      overflow.store(true);
+    }
   }
 }
 
 template <protocol::Command T>
-[[nodiscard]] bool Send(const Address& address, const T& command) {
+[[nodiscard]] bool Transmit(const Address& address, const T& command) {
   std::array<std::uint8_t, espnow::kMaxPayloadSize> buffer{};
   const auto size{
     protocol::EncodePacket(buffer, ++packet_id, protocol::kNoGroup, command)
@@ -71,7 +74,7 @@ template <protocol::Command T>
   bool ok{};
   if (!sent.Receive(ok, pdMS_TO_TICKS(1000))) {
     // A late callback cannot be assigned to a subsequent command.
-    fault = true;
+    state = State::Fault;
     ESP_LOGE(kTag, "Missing send callback. Reset S3.");
     return false;
   }
@@ -81,23 +84,55 @@ template <protocol::Command T>
   return ok;
 }
 
-void Ping() {
-  if (paired) {
+}  // namespace
+
+void Init() {
+  ESP_ERROR_CHECK(esp_netif_init());
+  espnow::InitWifi();
+  espnow::InitEspNow();
+  replies.Init();
+  sent.Init();
+  ESP_ERROR_CHECK(esp_now_register_send_cb(OnSent));
+  ESP_ERROR_CHECK(esp_now_register_recv_cb(OnReceive));
+}
+
+bool HasTarget() noexcept {
+  return state == State::Ready;
+}
+
+bool Send(const protocol::LightCommand& command) {
+  if (!HasTarget()) {
+    return false;
+  }
+  return std::visit(
+    [](const auto& value) { return Transmit(target, value); }, command
+  );
+}
+
+void Discover() {
+  if (state == State::Fault) {
+    ESP_LOGE(kTag, "Reset S3 before retrying");
+    return;
+  }
+  if (HasTarget()) {
     if (esp_now_del_peer(target.data()) != ESP_OK) {
-      paired = false;
-      fault = true;
+      state = State::Fault;
       ESP_LOGE(kTag, "Cannot remove peer. Reset S3.");
       return;
     }
-    paired = false;
+    state = State::Idle;
   }
-  if (!Send(espnow::kBroadcastMac, protocol::Ping{})) {
+  Reply reply{};
+  for (unsigned i{}; i < kReplyDepth && replies.Receive(reply, 0); ++i) {
+    // Drop replies left over from an earlier discovery.
+  }
+  overflow.store(false);
+  if (!Transmit(espnow::kBroadcastMac, protocol::Ping{})) {
     return;
   }
   vTaskDelay(pdMS_TO_TICKS(600));
-  Reply reply{};
   bool found{};
-  for (unsigned i{}; i < 8 && replies.Receive(reply, 0); ++i) {
+  for (unsigned i{}; i < kReplyDepth && replies.Receive(reply, 0); ++i) {
     if (reply.id != packet_id) {
       continue;
     }
@@ -108,6 +143,10 @@ void Ping() {
     target = reply.source;
     found = true;
   }
+  if (overflow.load()) {
+    ESP_LOGW(kTag, "Reply queue overflow. No target selected.");
+    return;
+  }
   if (!found) {
     ESP_LOGW(kTag, "No PING reply. Light commands locked.");
     return;
@@ -115,80 +154,18 @@ void Ping() {
   esp_now_peer_info_t peer{};
   peer.ifidx = WIFI_IF_STA;
   std::ranges::copy(target, peer.peer_addr);
-  paired = esp_now_add_peer(&peer) == ESP_OK;
-  if (!paired) {
+  if (esp_now_add_peer(&peer) != ESP_OK) {
     ESP_LOGE(kTag, "Cannot register target");
     return;
   }
+  state = State::Ready;
   ESP_LOGI(
     kTag,
-    "PING OK. Compare AP suffix %02X%02X%02X before sending light commands.",
+    "PING OK. Peer suffix %02X%02X%02X",
     static_cast<unsigned>(target[3]),
     static_cast<unsigned>(target[4]),
     static_cast<unsigned>(target[5])
   );
 }
 
-void Run(Action action) {
-  if (fault || action == Action::Invalid) {
-    ESP_LOGW(kTag, "Invalid command or fault");
-    return;
-  }
-  if (action == Action::Ping) {
-    Ping();
-    return;
-  }
-  if (!paired || esp_timer_get_time() < available) {
-    ESP_LOGW(kTag, "PING required or cooldown active");
-    return;
-  }
-
-  available = esp_timer_get_time() + athom_test::kCooldownUs;
-  if (!Send(target, athom_test::kFade)) {
-    return;
-  }
-  ESP_LOGI(kTag, "FADE_FROM_TO sent");
-  if (action == Action::Fade) {
-    return;
-  }
-  vTaskDelay(pdMS_TO_TICKS(athom_test::kFollowUpMs));
-  if (action == Action::Cut) {
-    if (Send(target, athom_test::kOff)) {
-      ESP_LOGI(kTag, "SET off sent");
-    }
-  } else if (Send(target, athom_test::kShorten)) {
-    ESP_LOGI(kTag, "FADE_TO off sent");
-  }
-}
-
-}  // namespace
-
-extern "C" void app_main() {
-  ESP_ERROR_CHECK(nvs_flash_init());
-  ESP_ERROR_CHECK(esp_netif_init());
-  espnow::InitWifi();
-  espnow::InitEspNow();
-  replies.Init();
-  sent.Init();
-  ESP_ERROR_CHECK(esp_now_register_send_cb(OnSent));
-  ESP_ERROR_CHECK(esp_now_register_recv_cb(OnReceive));
-
-  ESP_LOGI(kTag, "Ready. Type ping, fade, cut or to, then Enter.");
-  std::array<char, 12> line{};
-  std::size_t size{};
-  while (true) {
-    char c{};
-    if (read(STDIN_FILENO, &c, 1) != 1) {
-      vTaskDelay(pdMS_TO_TICKS(20) + 1);
-      continue;
-    }
-    if (c == '\r' || c == '\n') {
-      if (size != 0) {
-        Run(athom_test::Parse({line.data(), size}));
-      }
-      size = 0;
-    } else if (size < line.size()) {
-      line[size++] = c;
-    }
-  }
-}
+}  // namespace controller::radio

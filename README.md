@@ -8,7 +8,7 @@ controller and multiple receivers for controlling various types of devices.
 - ESP-IDF 6.1.1, C++, FreeRTOS
 - ESP32-S3 N16R8 (16 MiB flash, 8 MiB PSRAM)
 - VS Code, clangd, Wokwi
-- ESP32-C3 as a future target platform
+- ESP32-C3 receivers (breadboard and Athom LB10-12W)
 
 ## Project Structure
 
@@ -56,32 +56,46 @@ idf.py -C controller save-defconfig
 
 ## Architecture
 
-During normal operation:
+### Controller
 
-- ESP-NOW in station mode on channel 1
-- Maximum packet size: 250 bytes
-- Task-based packet processing using type-safe FreeRTOS queues
-- Transmission synchronization through task notifications
-- Controller: ApplicationTask and SendTask
-- Receiver: ApplicationTask with receive-side group filtering
-- Unencrypted ESP-NOW communication
+Build the S3 with `make controller`. For an already provisioned S3, use
+`make flash-controller monitor-controller` with its local port and MAC.
+Booting the controller does not send any ADA packets.
 
-The receiver additionally supports a standalone maintenance mode
-for firmware updates and recovery.
+- `main.cpp` reads serial lines and runs the manual steps in order.
+- `controller/manual.hpp` maps input to the existing light commands.
+- `protocol/light_command.hpp` defines the shared light command type.
+- `radio.cpp` owns ESP-NOW callbacks, peer selection, packet IDs and sends.
+
+Enter `ping` with one receiver active. Compare the reported MAC suffix
+before using `fade`, `cut` or `to`. See [the test procedure](athom/SET-FADE.md).
+Discovery broadcasts a PING and waits about 600 ms. Light commands use
+unicast to the selected peer. A new search clears the previous selection.
+The three-second cooldown applies to manual light commands only.
+
+The main task waits for one transmit callback at a time. A missing callback
+locks further sends until reset. A successful callback does not confirm
+optical output. The manual steps use relative delays and have no synchronized
+execution time.
+
+### Receivers
+
+The breadboard uses station mode and the Athom receiver uses its maintenance
+AP on channel 1. ESP-NOW traffic is unencrypted. Receivers filter groups
+before queueing packets. The output task owns the light engine.
 
 ## Protocol
 
-Three-byte binary packet header:
+ADA packets have a four-byte header and a total size limit of 250 bytes.
 
-| Byte | Bits 7–4         | Bits 3–0    |
-| ---- | ---------------- | ----------- |
-| 0    | Packet-ID        | Packet-Type |
-| 1    | Group-ID (8 bit) |             |
-| 2    | Device-Type      | Subtype     |
+| Bytes | Field |
+|---|---|
+| 0–1 | Packet ID, little-endian |
+| 2 | Group ID |
+| 3 | Command ID |
 
-Packet types: `GET`, `SET`, `FADE`, `RESPONSE`.
-
-Currently, GET PING and its corresponding RESPONSE are implemented.
+The controller uses PING, LIGHT_SET, LIGHT_FADE_TO and LIGHT_FADE_FROM_TO.
+Only a matching positive PING response participates in discovery.
 
 ## Group Management
 

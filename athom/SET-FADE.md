@@ -8,18 +8,18 @@ Alle anderen Controller und Empfänger ausschalten.
 
 ```sh
 make check
-make flash-controller-athom
-make monitor-controller-athom
+make flash-controller
+make monitor-controller
 ```
 
 Der Flash-Befehl verwendet die bekannten Controller-Einstellungen und
-prüft die MAC-Adresse. Das Testprogramm startet ohne Funkkommando.
+prüft die MAC-Adresse. Der Controller startet ohne Funkkommando.
 Im Monitor erscheint `Ready. Type ping, fade, cut or to, then Enter.`
 Bei abweichender Meldung die Birne in der Migration lassen.
 
-Das normale Controller-Image sendet beim Neustart automatisch ein
-dauerhaftes rotes SET mit Helligkeit 8192. Dieses Image erst wieder
-flashen, wenn die Birne zurück in der Migration ist.
+Seit P5.3 sind diese Befehle Teil des regulären Controllers.
+Vor dem Start des Receivers die obige Meldung prüfen. Ältere reguläre
+Controller-Versionen senden beim Booten automatisch einen roten SET.
 
 ## 2. Receiver ohne Upload starten
 
@@ -81,5 +81,5 @@ curl -fsS --max-time 10 -H 'X-ADA-Action: return-to-migration' -d '' "$base/retu
 ```
 
 Nach dem erneuten Verbinden mit dem AP über `/info` app1 als laufende
-Migration bestätigen. Erst danach bei Bedarf den Monitor schließen
-(Ctrl+]) und mit `make flash-controller` das normale S3-Image herstellen.
+Migration bestätigen. Den Monitor mit Ctrl+] schließen.
+Der Controller kann mit diesem Image weiterverwendet werden.

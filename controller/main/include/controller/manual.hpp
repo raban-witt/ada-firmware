@@ -1,29 +1,13 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
-#include "protocol.hpp"
+#include "protocol/light_command.hpp"
 
-namespace athom_test {
-
-enum class Action { Invalid, Ping, Fade, Cut, Shorten };
-
-[[nodiscard]] constexpr Action Parse(std::string_view input) noexcept {
-  if (input == "ping") {
-    return Action::Ping;
-  }
-  if (input == "fade") {
-    return Action::Fade;
-  }
-  if (input == "cut") {
-    return Action::Cut;
-  }
-  if (input == "to") {
-    return Action::Shorten;
-  }
-  return Action::Invalid;
-}
+namespace controller::manual {
 
 // Every nonzero command has its own dark endpoint on the receiver.
 inline constexpr protocol::LightFadeFromTo kFade{
@@ -49,4 +33,27 @@ inline constexpr protocol::LightFadeTo kShorten{
 inline constexpr std::uint32_t kFollowUpMs{150};
 inline constexpr std::int64_t kCooldownUs{3'000'000};
 
-}  // namespace athom_test
+struct Step {
+  std::uint32_t delay_ms;
+  protocol::LightCommand command;
+};
+
+inline constexpr std::array kSingle{Step{0, kFade}};
+inline constexpr std::array kCut{Step{0, kFade}, Step{kFollowUpMs, kOff}};
+inline constexpr std::array kTo{Step{0, kFade}, Step{kFollowUpMs, kShorten}};
+
+[[nodiscard]] constexpr std::span<const Step>
+Steps(std::string_view input) noexcept {
+  if (input == "fade") {
+    return kSingle;
+  }
+  if (input == "cut") {
+    return kCut;
+  }
+  if (input == "to") {
+    return kTo;
+  }
+  return {};
+}
+
+}  // namespace controller::manual

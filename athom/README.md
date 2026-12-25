@@ -19,10 +19,12 @@ Referenzprofil in `receiver/build-athom-c3/ada_athom_rx.bin`. Das Ziel
 ist in `make check` enthalten und zeigt die Dateigröße separat an.
 `make size` bleibt für die drei bisherigen Images vergleichbar.
 
-**Dieses Receiver-Image in P5.2.6.5 noch nicht hochladen.**
-Es verarbeitet echte SET- und Fade-Befehle ohne Impulsabschaltung.
-Das Wartungspasswort ist noch ein Platzhalter. Die Integration von
-Wartungszugang und Rückkehr zur Migration folgt in P5.2.6.6.
+## P5.2.6.6 · Wartung und OTA
+
+Für den regulären Athom-Receiver gilt die [Anleitung zur Rückkehr in die
+Migration](MAINTENANCE.md). Er startet zunächst mit Wartungs-AP und ohne
+ESP-NOW. Er verwendet das vorhandene private Passwort der Migration.
+Nur die Migration nimmt neue Firmware entgegen.
 
 Die folgenden Schritte gelten ausschließlich für die Test-App aus 4a.
 
@@ -39,7 +41,7 @@ esptool image-info athom/build/ada_athom_test.bin
 Der Build verwendet das bestehende lokale Passwort aus
 `migration/password.local.hpp`. Bei fehlender Datei das bisherige Passwort
 wiederherstellen. Die Binärdatei enthält das Passwort und bleibt privat.
-Erwartet werden 131 registrierte Tests, davon sechs für den Kanalwechsel.
+Erwartet werden grüne Host-Tests und erfolgreiche Firmware-Builds.
 Im Image-Report Projekt `ada_athom_test`, ESP32-C3, korrekte Prüfsumme und
 gültigen Hash prüfen. Die Datei darf höchstens 1.572.864 Bytes groß sein.
 
@@ -121,25 +123,14 @@ für Dauerlast. Keine Mischlast und keine Ermittlung einer Belastungsgrenze.
 
 ## 4. Funkstrecke
 
-Nur nach erfolgreichem Rot-Test. Andere Receiver ausschalten, weil der
-vorhandene S3-Test an alle sendet. S3 mit Controller-Firmware bereithalten.
+Seit P5.3 startet der Controller ohne automatischen Broadcast. Die
+historische Aktion `pulse radio` der Test-App erwartet die frühere
+Paketfolge 0xABCD und 0xABCE. Ein Neustart des aktuellen Controllers
+löst sie nicht mehr aus. Die lokalen Einzelimpulse bleiben verfügbar.
 
-```sh
-pulse radio
-```
-
-Innerhalb von 20 Sekunden den S3-Controller neu starten. Der HTTP-Aufruf
-wartet währenddessen. Der Empfänger verwendet ESP-NOW am SoftAP auf Kanal 1.
-Er akzeptiert genau PING 0xABCD und danach den bekannten roten LIGHT_SET
-0xABCE vom selben Absender. Die Pakethelligkeit wird nicht übernommen.
-Pro Aufruf ist maximal ein begrenzter Rotimpuls möglich. Alte Pakete,
-abweichende Befehle oder ein Timeout führen zu keinem Impuls.
-Die Paketfolge ist unverschlüsselt und dient nur dem lokalen Test.
-Ein Abbruch von curl widerruft ein bereits gestartetes Zeitfenster nicht.
-
-Hinweg über sichtbaren Impuls und HTTP-Antwort prüfen. Für den Rückweg
-im Controller-Log zusätzlich auf `Response received (ID: 43981, status: 0xF0)`
-achten. Das prüft noch keinen regulären Receiver-Dauerbetrieb.
+Für die heutige Funkprüfung mit dem regulären Athom-Receiver den
+[Ablauf für SET und Fades](SET-FADE.md) verwenden. Zuvor den laufenden
+Slot und das Projekt in app0 prüfen.
 
 ## 5. Zur Migration zurückkehren
 

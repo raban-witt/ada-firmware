@@ -106,7 +106,11 @@ void SendResponse(
   if (!esp_now_is_peer_exist(source.data())) {
     esp_now_peer_info_t peer{};
     peer.channel = 0;
+#if defined(ADA_RECEIVER_ATHOM)
+    peer.ifidx = WIFI_IF_AP;
+#else
     peer.ifidx = WIFI_IF_STA;
+#endif
     peer.encrypt = false;
 
     std::ranges::copy(source, peer.peer_addr);
@@ -249,10 +253,16 @@ void Start() {
 
   membership = *result;
 
+#if defined(ADA_RECEIVER_ATHOM)
+  // The maintenance AP already owns the event loop and channel 1.
+  // Replies use unicast peers added on demand by SendResponse().
+  ESP_ERROR_CHECK(esp_now_init());
+#else
   ESP_ERROR_CHECK(esp_netif_init());
 
   espnow::InitWifi();
   espnow::InitEspNow();
+#endif
 
   rx_queue.Init();
 
