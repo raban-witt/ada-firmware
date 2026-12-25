@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -11,6 +10,7 @@
 #include <hal/gpio_types.h>
 
 #include "light/state.hpp"
+#include "light_pwm/duty.hpp"
 
 namespace light_pwm {
 
@@ -19,17 +19,13 @@ inline constexpr auto kTimerConfig{[] {
   ledc_timer_config_t config{};
 
   config.speed_mode = LEDC_LOW_SPEED_MODE;
-  config.duty_resolution = LEDC_TIMER_14_BIT;
+  config.duty_resolution = static_cast<ledc_timer_bit_t>(kDutyResolution);
   config.timer_num = LEDC_TIMER_0;
   config.freq_hz = 4000;
   config.clk_cfg = LEDC_AUTO_CLK;
 
   return config;
 }()};
-
-inline constexpr std::uint32_t kMaxDuty{
-  (1u << kTimerConfig.duty_resolution) - 1u
-};
 
 inline constexpr std::array kChannels{
   LEDC_CHANNEL_0,
@@ -38,26 +34,6 @@ inline constexpr std::array kChannels{
   LEDC_CHANNEL_3,
   LEDC_CHANNEL_4,
 };
-
-[[nodiscard]] constexpr std::uint32_t
-Duty(light::Intensity value, light::Intensity brightness) noexcept {
-  constexpr std::uint32_t max{light::kMaxIntensity};
-
-  const auto scaled{(std::uint32_t{value} * brightness + max / 2) / max};
-
-  return (scaled * kMaxDuty + max / 2) / max;
-}
-
-[[nodiscard]] constexpr std::uint32_t
-ColdDuty(std::uint32_t white, light::Kelvin temperature) noexcept {
-  constexpr std::uint32_t warm{3000};
-  constexpr std::uint32_t cold{6500};
-  constexpr auto range{cold - warm};
-
-  const auto kelvin{std::clamp<std::uint32_t>(temperature, warm, cold)};
-
-  return (white * (kelvin - warm) + range / 2) / range;
-}
 
 }  // namespace detail
 
@@ -110,17 +86,13 @@ class Driver {
   }
 
   [[nodiscard]] static esp_err_t Write(const light::State& state) noexcept {
-    std::array<std::uint32_t, kOutputs.size()> duties{
-      detail::Duty(state.red, state.brightness),
-      detail::Duty(state.green, state.brightness),
-      detail::Duty(state.blue, state.brightness),
-      detail::Duty(state.white, state.brightness),
-    };
-
-    if constexpr (requires { pins.cold_white; }) {
-      duties[4] = detail::ColdDuty(duties[3], state.temperature);
-      duties[3] -= duties[4];
-    }
+    const auto duties{[&state] {
+      if constexpr (kIsRgbCct) {
+        return RgbCctDuties(state);
+      } else {
+        return RgbwDuties(state);
+      }
+    }()};
 
     constexpr auto mode{detail::kTimerConfig.speed_mode};
 
@@ -159,8 +131,10 @@ class Driver {
   }
 
  private:
+  static constexpr bool kIsRgbCct{std::same_as<decltype(pins), RgbCctPins>};
+
   static constexpr auto kOutputs{[] {
-    if constexpr (requires { pins.cold_white; }) {
+    if constexpr (kIsRgbCct) {
       return std::array{
         pins.red,
         pins.green,
@@ -177,7 +151,7 @@ class Driver {
       };
     }
   }()};
-  static constexpr std::uint32_t kInvalidDuty{detail::kMaxDuty + 1u};
+  static constexpr std::uint32_t kInvalidDuty{kMaxDuty + 1u};
   inline static std::array<std::uint32_t, kOutputs.size()> previous_duties_{};
 };
 
