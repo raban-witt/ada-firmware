@@ -69,9 +69,31 @@ Booting the controller does not send any ADA packets.
 
 Enter `ping` with one receiver active. Compare the reported MAC suffix
 before using `fade`, `cut` or `to`. See [the test procedure](athom/SET-FADE.md).
-Discovery broadcasts a PING and waits about 600 ms. Light commands use
-unicast to the selected peer. A new search clears the previous selection.
-The three-second cooldown applies to manual light commands only.
+Discovery broadcasts a PING and waits about 600 ms. A plain `ping`
+requires exactly one distinct responder and enables unicast only.
+Each new search clears the previous selection, even on failure.
+Both modes share the three-second cooldown for light commands.
+
+#### P6.3 broadcast test
+
+Use only with the intended ADA receivers active on channel 1. Run
+`ping all` and check every suffix in `OK ALL`. The current test collects
+up to eight replies, deduplicated by full MAC address. No valid reply
+or a detected queue overflow leaves both modes locked. Missing replies
+are possible. This list is diagnostic only, never an address filter.
+
+`fade all` sends one group-zero LIGHT_FADE_FROM_TO to FF:FF:FF:FF:FF:FF.
+Every active compatible receiver in range may act on it, including
+receivers that did not reply. The effect is the existing low red pulse
+fading to black in 500 ms. `OK BROADCAST` confirms local transmission
+only. There are no per-receiver light acknowledgements or retries.
+Run `ping` again with one receiver to return to unicast.
+
+For both modes the receiver uses callback entry as the local fade start.
+The output task samples the same steady clock after processing commands.
+Queue delays advance the fade before its first output. Devices do not
+share an epoch. Measure physical output skew separately. Older receivers
+can play the pulse but lack this timing behavior.
 
 The main task waits for one transmit callback at a time. A missing callback
 locks further sends until reset. A successful callback does not confirm
@@ -114,7 +136,7 @@ and lines over 32 bytes are discarded. Bare commands get the prefix ADA.
 Only one request may be outstanding. The probe ignores logs and unrelated
 tags. On disconnect or timeout (4 s), reopen and ping again. Never replay
 a light command automatically. A command may already have taken effect.
-ERR DISCOVERY means no unique peer was selected. ERR NO_TARGET requires
+ERR DISCOVERY means discovery failed. ERR NO_TARGET requires
 another ping. For ERR SEND check the link and reset the S3 if a transmit
 callback was lost. ERR UNKNOWN indicates an unsupported command.
 

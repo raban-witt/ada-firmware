@@ -60,6 +60,10 @@ def request(fd, command, timeout=4.0):
                 return result.decode()
             if command == "ping" and re.fullmatch(rb"OK PONG [0-9A-F]{6}", result):
                 return result.decode()
+            if command == "ping all" and re.fullmatch(rb"OK ALL( [0-9A-F]{6})+", result):
+                return result.decode()
+            if command == "fade all" and result == b"OK BROADCAST":
+                return result.decode()
             if command == "echo" and result == b"OK ECHO":
                 return result.decode()
             if command in ("fade", "cut", "to") and result == b"OK SENT":
@@ -118,8 +122,8 @@ def main():
         print("Checking ADA USB connection...")
         handshake(fd)
         print("Ready. echo, bench, bench idle, ping, fade, cut, to, quit")
-        print("Check the PONG suffix before lighting.")
-        selected = False
+        print("Broadcast test: ping all, fade all. Check suffixes before lighting.")
+        selected = None
         while True:
             command = input("ada> ").strip()
             if command == "quit":
@@ -127,19 +131,24 @@ def main():
             if command in ("bench", "bench idle"):
                 benchmark(fd, idle=command == "bench idle")
                 continue
-            if command not in ("echo", "ping", "fade", "cut", "to"):
-                print("Expected echo, bench, bench idle, ping, fade, cut, to or quit")
+            if command not in ("echo", "ping", "ping all", "fade", "cut", "to", "fade all"):
+                print("Unknown command")
                 continue
-            if command not in ("ping", "echo") and not selected:
+            if command in ("fade", "cut", "to") and selected != "ping":
                 print("Run ping first")
+                continue
+            if command == "fade all" and selected != "ping all":
+                print("Run ping all first")
                 continue
             start = time.monotonic()
             result = request(fd, command)
             print(f"{result}  {(time.monotonic() - start) * 1000:.1f} ms")
-            if command == "ping":
-                selected = result.startswith("OK PONG ")
-            elif result not in ("OK ECHO", "OK SENT", "ERR COOLDOWN"):
-                selected = False
+            if command in ("ping", "ping all"):
+                selected = command if result.startswith("OK ") else None
+                if selected == "ping all":
+                    print("fade all reaches ALL active receivers, even silent ones.")
+            elif result.startswith("ERR ") and result != "ERR COOLDOWN":
+                selected = None
 
 
 if __name__ == "__main__":

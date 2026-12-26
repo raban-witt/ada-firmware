@@ -38,13 +38,15 @@ struct Step {
   protocol::LightCommand command;
 };
 
+inline constexpr std::string_view kFadeAll{"fade all"};
+
 inline constexpr std::array kSingle{Step{0, kFade}};
 inline constexpr std::array kCut{Step{0, kFade}, Step{kFollowUpMs, kOff}};
 inline constexpr std::array kTo{Step{0, kFade}, Step{kFollowUpMs, kShorten}};
 
 [[nodiscard]] constexpr std::span<const Step>
 Steps(std::string_view input) noexcept {
-  if (input == "fade") {
+  if (input == "fade" || input == kFadeAll) {
     return kSingle;
   }
   if (input == "cut") {

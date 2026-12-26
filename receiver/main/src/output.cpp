@@ -7,7 +7,6 @@
 #include <esp_check.h>
 #include <esp_err.h>
 #include <esp_log.h>
-#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
@@ -137,10 +136,10 @@ class Output {
     while (true) {
       ulTaskNotifyTake(pdTRUE, wait);
 
-      const auto now{esp_timer_get_time()};
+      ProcessCommands();
 
-      ProcessCommands(now);
-
+      // Sample after draining: a command can arrive while we process the batch.
+      const auto now{timing::Now().time_since_epoch().count()};
       wait = Update(now) ? portMAX_DELAY : kRetryInterval;
     }
   }
@@ -148,7 +147,7 @@ class Output {
  private:
   light::Engine engine_{};
 
-  void ProcessCommands(animation::Timestamp now) noexcept {
+  void ProcessCommands() noexcept {
     ReceivedCommand received{};
 
     for (UBaseType_t i{}; i < kQueueDepth && output_queue.Receive(received, 0);
@@ -158,9 +157,9 @@ class Output {
         "RX callback to output task: %lld us",
         static_cast<long long>((timing::Now() - received.received_at).count())
       );
+      const auto start{received.received_at.time_since_epoch().count()};
       std::visit(
-        [this, now](const auto& cmd) { Apply(cmd, now); },
-        received.command
+        [this, start](const auto& cmd) { Apply(cmd, start); }, received.command
       );
     }
   }

@@ -38,6 +38,23 @@ void TestManualFadeStartsOnce() {
   TEST_ASSERT_TRUE(steps[0].command == protocol::LightCommand{kFade});
 }
 
+void TestBroadcastFadeIsOneBoundedStep() {
+  const auto steps{Steps("fade all")};
+  TEST_ASSERT_EQUAL_UINT32(1, steps.size());
+  TEST_ASSERT_EQUAL_UINT32(0, steps[0].delay_ms);
+  TEST_ASSERT_TRUE(steps[0].command == protocol::LightCommand{kFade});
+  TEST_ASSERT_TRUE(kFade.to == light::State{});
+  TEST_ASSERT_EQUAL_UINT32(500'000, kFade.duration);
+}
+
+void TestBroadcastRequiresExactCommand() {
+  TEST_ASSERT_TRUE(Steps("ping all").empty());
+  TEST_ASSERT_TRUE(Steps("fade  all").empty());
+  TEST_ASSERT_TRUE(Steps("fade all!").empty());
+  TEST_ASSERT_TRUE(Steps("cut all").empty());
+  TEST_ASSERT_TRUE(Steps("to all").empty());
+}
+
 void TestManualCutSendsOff() {
   const auto steps{Steps("cut")};
   TEST_ASSERT_EQUAL_UINT32(2, steps.size());
@@ -110,6 +127,8 @@ int RunAthomCommandTests() {
   RUN_TEST(TestManualCommandsRequireExactInput);
   RUN_TEST(TestNoImplicitLightCommand);
   RUN_TEST(TestManualFadeStartsOnce);
+  RUN_TEST(TestBroadcastFadeIsOneBoundedStep);
+  RUN_TEST(TestBroadcastRequiresExactCommand);
   RUN_TEST(TestManualCutSendsOff);
   RUN_TEST(TestManualToShortensFade);
   RUN_TEST(TestRedFadeWithoutFollowUp);

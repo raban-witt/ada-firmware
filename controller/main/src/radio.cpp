@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <span>
 #include <variant>
 
 #include <esp_err.h>
@@ -28,13 +29,12 @@ struct Reply {
   protocol::PacketId id;
 };
 
-constexpr unsigned kReplyDepth{8};
 esp_raii::Queue<Reply, kReplyDepth> replies;
 esp_raii::Queue<bool, 1> sent;
 
-enum class State { Idle, Ready, Fault };
+enum class State { Idle, Single, All, Fault };
 
-Address target{};
+Address peer_address{};
 State state{State::Idle};
 protocol::PacketId packet_id{0xAC00};
 std::atomic<bool> overflow{};
@@ -96,32 +96,35 @@ void Init() {
   ESP_ERROR_CHECK(esp_now_register_recv_cb(OnReceive));
 }
 
-bool HasTarget() noexcept {
-  return state == State::Ready;
+bool HasTarget(Target target) noexcept {
+  return state == (target == Target::All ? State::All : State::Single);
 }
 
-bool Send(const protocol::LightCommand& command) {
-  if (!HasTarget()) {
+bool Send(Target target, const protocol::LightCommand& command) {
+  if (!HasTarget(target)) {
     return false;
   }
+  const auto& address{
+    target == Target::All ? espnow::kBroadcastMac : peer_address
+  };
   return std::visit(
-    [](const auto& value) { return Transmit(target, value); }, command
+    [&address](const auto& value) { return Transmit(address, value); }, command
   );
 }
 
-std::optional<std::uint32_t> Discover() {
+std::optional<Discovery> Discover(Target target) {
   if (state == State::Fault) {
     ESP_LOGE(kTag, "Reset S3 before retrying");
     return {};
   }
-  if (HasTarget()) {
-    if (esp_now_del_peer(target.data()) != ESP_OK) {
+  if (state == State::Single) {
+    if (esp_now_del_peer(peer_address.data()) != ESP_OK) {
       state = State::Fault;
       ESP_LOGE(kTag, "Cannot remove peer. Reset S3.");
       return {};
     }
-    state = State::Idle;
   }
+  state = State::Idle;
   Reply reply{};
   for (unsigned i{}; i < kReplyDepth && replies.Receive(reply, 0); ++i) {
     // Drop replies left over from an earlier discovery.
@@ -131,36 +134,48 @@ std::optional<std::uint32_t> Discover() {
     return {};
   }
   vTaskDelay(pdMS_TO_TICKS(600));
-  bool found{};
+  Discovery result{};
+  std::array<Address, kReplyDepth> sources{};
   for (unsigned i{}; i < kReplyDepth && replies.Receive(reply, 0); ++i) {
     if (reply.id != packet_id) {
       continue;
     }
-    if (found && reply.source != target) {
-      ESP_LOGE(kTag, "Multiple receivers. No target selected.");
-      return {};
+    const auto seen{std::span{sources}.first(result.count)};
+    if (std::ranges::find(seen, reply.source) != seen.end()) {
+      continue;
     }
-    target = reply.source;
-    found = true;
+    const auto& mac{reply.source};
+    sources[result.count] = mac;
+    result.suffixes[result.count++] = (std::uint32_t{mac[3]} << 16) |
+                                      (std::uint32_t{mac[4]} << 8) | mac[5];
   }
   if (overflow.load()) {
     ESP_LOGW(kTag, "Reply queue overflow. No target selected.");
     return {};
   }
-  if (!found) {
+  if (result.count == 0) {
     ESP_LOGW(kTag, "No PING reply. Light commands locked.");
     return {};
   }
+  if (target == Target::All) {
+    // The broadcast peer is registered at startup. Replies are diagnostic.
+    state = State::All;
+    return result;
+  }
+  if (result.count != 1) {
+    ESP_LOGW(kTag, "Multiple receivers. No target selected.");
+    return {};
+  }
+  peer_address = sources.front();
   esp_now_peer_info_t peer{};
   peer.ifidx = WIFI_IF_STA;
-  std::ranges::copy(target, peer.peer_addr);
+  std::ranges::copy(peer_address, peer.peer_addr);
   if (esp_now_add_peer(&peer) != ESP_OK) {
     ESP_LOGE(kTag, "Cannot register target");
     return {};
   }
-  state = State::Ready;
-  return (std::uint32_t{target[3]} << 16) |
-         (std::uint32_t{target[4]} << 8) | target[5];
+  state = State::Single;
+  return result;
 }
 
 }  // namespace controller::radio

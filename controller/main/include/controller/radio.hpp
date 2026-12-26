@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -7,11 +9,19 @@
 
 namespace controller::radio {
 
-// Single caller. Discover clears the previous selection before each PING.
+enum class Target { Single, All };
+
+inline constexpr std::size_t kReplyDepth{8};
+
+struct Discovery {
+  std::array<std::uint32_t, kReplyDepth> suffixes{};
+  std::size_t count{};
+};
+
+// Single caller. Each PING replaces the previous selection.
 void Init();
-// Returns the last three MAC bytes of the selected peer.
-[[nodiscard]] std::optional<std::uint32_t> Discover();
-[[nodiscard]] bool HasTarget() noexcept;
-[[nodiscard]] bool Send(const protocol::LightCommand& command);
+[[nodiscard]] std::optional<Discovery> Discover(Target target);
+[[nodiscard]] bool HasTarget(Target target) noexcept;
+[[nodiscard]] bool Send(Target target, const protocol::LightCommand& command);
 
 }  // namespace controller::radio

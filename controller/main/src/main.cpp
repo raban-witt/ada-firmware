@@ -1,3 +1,4 @@
+#include <cstddef>
 #include <cstdio>
 #include <cstdint>
 #include <string_view>
@@ -18,6 +19,7 @@ namespace {
 
 namespace manual = controller::manual;
 namespace radio = controller::radio;
+using radio::Target;
 constexpr char kTag[]{"Controller"};
 
 const char* Run(std::string_view input) {
@@ -29,7 +31,8 @@ const char* Run(std::string_view input) {
   if (steps.empty()) {
     return "ERR UNKNOWN";
   }
-  if (!radio::HasTarget()) {
+  const auto target{input == manual::kFadeAll ? Target::All : Target::Single};
+  if (!radio::HasTarget(target)) {
     return "ERR NO_TARGET";
   }
   const auto now{esp_timer_get_time()};
@@ -42,22 +45,31 @@ const char* Run(std::string_view input) {
     if (step.delay_ms != 0) {
       vTaskDelay(pdMS_TO_TICKS(step.delay_ms));
     }
-    if (!radio::Send(step.command)) {
+    if (!radio::Send(target, step.command)) {
       return "ERR SEND";
     }
   }
-  return "OK SENT";
+  return target == Target::All ? "OK BROADCAST" : "OK SENT";
 }
 
 void Handle(controller::serial::Request request) {
   const auto tag{request.tag.empty() ? std::string_view{"ADA"} : request.tag};
-  char pong[24]{};
+  // Six hex digits plus a space for each responding MAC suffix.
+  char pong[8 + 7 * radio::kReplyDepth]{};
   const char* result{};
-  if (request.command == "ping") {
-    if (const auto suffix{radio::Discover()}) {
-      std::snprintf(
-        pong, sizeof(pong), "OK PONG %06X", static_cast<unsigned>(*suffix)
-      );
+  if (request.command == "ping" || request.command == "ping all") {
+    const bool all{request.command == "ping all"};
+    const auto peers{radio::Discover(all ? Target::All : Target::Single)};
+    if (peers) {
+      auto pos{
+        std::snprintf(pong, sizeof(pong), "%s", all ? "OK ALL" : "OK PONG")
+      };
+      for (std::size_t i{}; i < peers->count; ++i) {
+        pos += std::snprintf(
+          pong + pos, sizeof(pong) - pos, " %06X",
+          static_cast<unsigned>(peers->suffixes[i])
+        );
+      }
       result = pong;
     } else {
       result = "ERR DISCOVERY";
@@ -65,7 +77,7 @@ void Handle(controller::serial::Request request) {
   } else {
     result = Run(request.command);
   }
-  char reply[64]{};
+  char reply[sizeof(pong) + 12]{};
   const int size{std::snprintf(
     reply, sizeof(reply), "%.*s %s\r\n", static_cast<int>(tag.size()),
     tag.data(), result
@@ -87,7 +99,7 @@ extern "C" void app_main() {
   config.rx_buffer_size = 512;
   ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&config));
 
-  ESP_LOGI(kTag, "Ready. Type ping, fade, cut or to, then Enter.");
+  ESP_LOGI(kTag, "Ready. Use ping or ping all over native USB.");
   controller::serial::Reader reader;
   while (true) {
     char c{};
