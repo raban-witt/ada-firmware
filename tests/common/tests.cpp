@@ -13,6 +13,7 @@ int RunAll() {
   failures += RunInterpolationTests();
   failures += RunFadeTests();
   failures += RunParameterTests();
+  failures += RunUpdateTests();
   failures += RunEngineTests();
   failures += RunSerializationTests();
   failures += RunHeaderTests();

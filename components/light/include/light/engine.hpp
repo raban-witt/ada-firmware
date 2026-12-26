@@ -2,13 +2,13 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
-#include <cstdint>
 #include <ranges>
 
 #include "animation/fade.hpp"
+#include "light/detail/parameter_descriptor.hpp"
 #include "light/parameter.hpp"
 #include "light/state.hpp"
+#include "light/update.hpp"
 
 namespace light {
 
@@ -19,7 +19,9 @@ class Engine {
   }
 
   constexpr void Set(Parameter mask, const State& state) noexcept {
-    Apply(mask, nullptr, state, 0, animation::Easing::Linear, 0);
+    Update update{};
+    update.Set(mask, state);
+    Apply(update, 0);
   }
 
   constexpr void To(
@@ -29,7 +31,9 @@ class Engine {
     animation::Easing easing,
     animation::Timestamp now
   ) noexcept {
-    Apply(mask, nullptr, to, duration, easing, now);
+    Update update{};
+    update.To(mask, to, duration, easing);
+    Apply(update, now);
   }
 
   constexpr void FromTo(
@@ -40,7 +44,37 @@ class Engine {
     animation::Easing easing,
     animation::Timestamp now
   ) noexcept {
-    Apply(mask, &from, to, duration, easing, now);
+    Update update{};
+    update.FromTo(mask, from, to, duration, easing);
+    Apply(update, now);
+  }
+
+  constexpr void Apply(
+    const Update& update,
+    animation::Timestamp now
+  ) noexcept {
+    animation::EasingCache cache{};
+
+    for (auto&& [fade, transition, descriptor] :
+         std::views::zip(fades_, update.Transitions(), detail::kParameters)) {
+      if (!Contains(update.Mask(), descriptor.parameter)) {
+        continue;
+      }
+
+      if (transition.duration == 0) {
+        fade = animation::Fade{.to = transition.to};
+        continue;
+      }
+
+      // Sample the current value at apply time for To().
+      fade = animation::Fade{
+        .start = now,
+        .duration = transition.duration,
+        .from = transition.from ? *transition.from : fade.ValueAt(now, cache),
+        .to = transition.to,
+        .easing = animation::ResolveEasing(transition.easing),
+      };
+    }
   }
 
   [[nodiscard]] constexpr State StateAt(
@@ -49,7 +83,8 @@ class Engine {
     State state{};
     animation::EasingCache cache{};
 
-    for (auto&& [fade, descriptor] : std::views::zip(fades_, kParameters)) {
+    for (auto&& [fade, descriptor] :
+         std::views::zip(fades_, detail::kParameters)) {
       state.*descriptor.member = fade.ValueAt(now, cache);
     }
 
@@ -65,60 +100,7 @@ class Engine {
   }
 
  private:
-  struct ParameterDescriptor {
-    Parameter parameter;
-    std::uint16_t State::* member;
-  };
-
-  static constexpr std::array kParameters{
-    ParameterDescriptor{Parameter::Red, &State::red},
-    ParameterDescriptor{Parameter::Green, &State::green},
-    ParameterDescriptor{Parameter::Blue, &State::blue},
-    ParameterDescriptor{Parameter::White, &State::white},
-    ParameterDescriptor{Parameter::Temperature, &State::temperature},
-    ParameterDescriptor{Parameter::Brightness, &State::brightness},
-  };
-
-  constexpr void Apply(
-    Parameter mask,
-    const State* from,
-    const State& to,
-    animation::Duration duration,
-    animation::Easing easing,
-    animation::Timestamp now
-  ) noexcept {
-    assert(IsValidMask(mask));
-
-    const auto function{animation::ResolveEasing(easing)};
-
-    animation::EasingCache cache{};
-
-    for (auto&& [fade, descriptor] : std::views::zip(fades_, kParameters)) {
-      const auto& [parameter, member]{descriptor};
-
-      if (!Contains(mask, parameter)) {
-        continue;
-      }
-
-      if (duration == 0) {
-        fade = animation::Fade{
-          .to = to.*member,
-        };
-
-        continue;
-      }
-
-      fade = animation::Fade{
-        .start = now,
-        .duration = duration,
-        .from = from ? from->*member : fade.ValueAt(now, cache),
-        .to = to.*member,
-        .easing = function,
-      };
-    }
-  }
-
-  std::array<animation::Fade, kParameters.size()> fades_{};
+  std::array<animation::Fade, detail::kParameters.size()> fades_{};
 };
 
 }  // namespace light

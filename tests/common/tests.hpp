@@ -6,6 +6,7 @@ namespace tests {
 [[nodiscard]] int RunInterpolationTests();
 [[nodiscard]] int RunFadeTests();
 [[nodiscard]] int RunParameterTests();
+[[nodiscard]] int RunUpdateTests();
 [[nodiscard]] int RunEngineTests();
 [[nodiscard]] int RunSerializationTests();
 [[nodiscard]] int RunHeaderTests();
