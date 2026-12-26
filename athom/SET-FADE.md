@@ -14,12 +14,18 @@ make monitor-controller
 
 Der Flash-Befehl verwendet die bekannten Controller-Einstellungen und
 prüft die MAC-Adresse. Der Controller startet ohne Funkkommando.
-Im Monitor erscheint `Ready. Type ping, fade, cut or to, then Enter.`
-Bei abweichender Meldung die Birne in der Migration lassen.
+Der WCH-Port bleibt für Flashen und Diagnose reserviert. Den Monitor
+mit Ctrl+] schließen und das Kabel an den nativen USB-Port umstecken.
+Den tatsächlichen Gerätenamen einsetzen.
 
-Seit P5.3 sind diese Befehle Teil des regulären Controllers.
-Vor dem Start des Receivers die obige Meldung prüfen. Ältere reguläre
-Controller-Versionen senden beim Booten automatisch einen roten SET.
+```sh
+ls /dev/cu.*
+python3 tools/ada.py /dev/cu.usbmodem...
+```
+
+Die CLI muss nach dem Echo-Test Ready melden. Andernfalls die Birne
+in der Migration lassen. Ältere Controller können beim Booten ein
+rotes SET senden.
 
 ## 2. Receiver ohne Upload starten
 
@@ -52,12 +58,12 @@ auch andere gültige Funkbefehle ohne automatische Zeitbegrenzung.
 
 ## 3. Funkstrecke und Licht prüfen
 
-Im S3-Monitor jeweils eine Zeile in Kleinbuchstaben eingeben und mit
-Enter abschicken. Die Eingabe wird eventuell nicht angezeigt.
+In der ADA-CLI jeweils eine Zeile in Kleinbuchstaben eingeben und mit
+Enter abschicken.
 
 1. `ping` sendet einen Broadcast und sammelt etwa 600 ms lang Antworten.
    Bei keiner oder mehreren erkannten Quellen bleiben Lichtbefehle gesperrt.
-   Die sechs Hexziffern hinter `ADA OK PONG` müssen mit dem Ende des Namens
+   Die sechs Hexziffern hinter `OK PONG` müssen mit dem Ende des Namens
    `ADA-Maintenance-XXXXXX` übereinstimmen. Sonst abbrechen.
 2. `fade` sendet ein LIGHT_FADE_FROM_TO an diese MAC-Adresse. Erwartet
    wird ein schwacher roter Impuls mit linearem Ausblenden über 500 ms.
@@ -81,5 +87,5 @@ curl -fsS --max-time 10 -H 'X-ADA-Action: return-to-migration' -d '' "$base/retu
 ```
 
 Nach dem erneuten Verbinden mit dem AP über `/info` app1 als laufende
-Migration bestätigen. Den Monitor mit Ctrl+] schließen.
+Migration bestätigen. Die CLI mit `quit` schließen.
 Der Controller kann mit diesem Image weiterverwendet werden.

@@ -80,21 +80,24 @@ execution time.
 
 ### USB serial probe (macOS)
 
-Use the existing S3 console at 115200 baud, 8N1. Close the IDF monitor
-with Ctrl+] first. Only one program may own the port. Run this from
-the repository root with the actual CONTROLLER_PORT from Makefile.local.
+Keep CONTROLLER_PORT on the WCH bridge for flashing and diagnostics.
+Use the S3 native USB Serial/JTAG connector for ADA commands. With one
+cable, close the monitor with Ctrl+] and move the cable after flashing.
+Run from the repository root using the actual native port shown by
+`ls /dev/cu.*`. Only one program may own this port.
 
 ```sh
-python3 tools/ada.py /dev/cu.usbserial-...
+python3 tools/ada.py /dev/cu.usbmodem...
 ```
 
-The Python 3.9+ probe uses the standard library. Opening the console may
-reset the S3. Wait for startup, then enter `ping`. Verify the six hex digits
+The Python 3.9+ CLI checks the link with a tagged echo before the prompt.
+Only this handshake retries timeouts (six attempts of 500 ms each).
+After Ready, enter `ping` and verify the six hex digits
 against ADA-Maintenance-XXXXXX before entering `fade`, `cut` or `to`.
 Allow three seconds between light commands. Enter `quit` to close.
 For receiver activation and recovery see [SET-FADE](athom/SET-FADE.md).
 
-The same input loop accepts bare monitor commands and tagged requests.
+The same input loop accepts bare USB commands and tagged requests.
 A tag is @ followed by eight lowercase hex digits and one space before
 the command. Lines end in CR, LF or CRLF. Empty lines, malformed tags
 and lines over 32 bytes are discarded. Bare commands get the prefix ADA.
@@ -119,6 +122,20 @@ Times measure the full request and reply, including the discovery window,
 follow-up delays and radio callbacks. OK SENT confirms that all sends
 reported success at the sender. A receiver may still reject a command.
 This diagnostic format makes no timing guarantees for show playback.
+
+#### Serial latency
+
+With the controller alone, enter `echo` for one local OK ECHO reply or
+`bench` for 10 warm-ups and 1000 sequential echoes. No ping is needed.
+For occasional triggers use `bench idle`. After 10 warm-ups, the CLI
+waits a random 100-1000 ms before each of 100 timed requests. The wait
+is excluded from the measurement. With 100 samples P99 is the second
+largest observation. Repeat to assess rare outliers.
+These commands leave the radio, peer selection and cooldown untouched.
+The CLI times the entire request call, including tag generation and
+reply validation. The measured frames have the same lengths as a fade
+request and OK SENT. A timeout or error aborts the run without retries.
+P95 and P99 use nearest rank. USB RTT excludes ESP-NOW and light output.
 
 ### Receivers
 

@@ -2,13 +2,13 @@
 #include <cstdint>
 #include <string_view>
 
+#include <driver/usb_serial_jtag.h>
 #include <esp_err.h>
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <nvs_flash.h>
-#include <unistd.h>
 
 #include "controller/manual.hpp"
 #include "controller/radio.hpp"
@@ -22,6 +22,9 @@ constexpr char kTag[]{"Controller"};
 
 const char* Run(std::string_view input) {
   static std::int64_t available{};
+  if (input == "echo") {
+    return "OK ECHO";
+  }
   const auto steps{manual::Steps(input)};
   if (steps.empty()) {
     return "ERR UNKNOWN";
@@ -48,20 +51,29 @@ const char* Run(std::string_view input) {
 
 void Handle(controller::serial::Request request) {
   const auto tag{request.tag.empty() ? std::string_view{"ADA"} : request.tag};
-  const auto length{static_cast<int>(tag.size())};
+  char pong[24]{};
+  const char* result{};
   if (request.command == "ping") {
     if (const auto suffix{radio::Discover()}) {
-      std::printf(
-        "%.*s OK PONG %06X\n", length, tag.data(),
-        static_cast<unsigned>(*suffix)
+      std::snprintf(
+        pong, sizeof(pong), "OK PONG %06X", static_cast<unsigned>(*suffix)
       );
+      result = pong;
     } else {
-      std::printf("%.*s ERR DISCOVERY\n", length, tag.data());
+      result = "ERR DISCOVERY";
     }
   } else {
-    std::printf("%.*s %s\n", length, tag.data(), Run(request.command));
+    result = Run(request.command);
   }
-  std::fflush(stdout);
+  char reply[64]{};
+  const int size{std::snprintf(
+    reply, sizeof(reply), "%.*s %s\r\n", static_cast<int>(tag.size()),
+    tag.data(), result
+  )};
+  if (size <= 0 || size >= static_cast<int>(sizeof(reply)) ||
+      usb_serial_jtag_write_bytes(reply, size, pdMS_TO_TICKS(500)) != size) {
+    ESP_LOGE(kTag, "USB reply failed");
+  }
 }
 
 }  // namespace
@@ -70,13 +82,18 @@ extern "C" void app_main() {
   ESP_ERROR_CHECK(nvs_flash_init());
   radio::Init();
 
+  usb_serial_jtag_driver_config_t config{};
+  config.tx_buffer_size = 512;
+  config.rx_buffer_size = 512;
+  ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&config));
+
   ESP_LOGI(kTag, "Ready. Type ping, fade, cut or to, then Enter.");
   controller::serial::Reader reader;
   while (true) {
     char c{};
-    if (read(STDIN_FILENO, &c, 1) != 1) {
-      vTaskDelay(pdMS_TO_TICKS(20) + 1);
-      continue;
+    if (usb_serial_jtag_read_bytes(&c, 1, portMAX_DELAY) != 1) {
+      ESP_LOGE(kTag, "USB read failed. Reset S3.");
+      return;
     }
     if (const auto request{reader.Push(c)}) {
       Handle(*request);

@@ -1,11 +1,14 @@
-"""Interactive ADA serial probe for macOS. Run with the S3 console port."""
+"""Interactive ADA probe for the native S3 USB Serial/JTAG port."""
 
 import argparse
 import fcntl
+import math
 import os
+import random
 import re
 import secrets
 import select
+import statistics
 import termios
 import time
 import tty
@@ -23,6 +26,7 @@ def console(path):
             mode = termios.tcgetattr(fd)
             mode[2] |= termios.CLOCAL | termios.CREAD
             mode[2] &= ~getattr(termios, "CRTSCTS", 0)
+            # Nominal line coding only. USB Serial/JTAG has no UART divider.
             mode[4] = mode[5] = termios.B115200
             termios.tcsetattr(fd, termios.TCSAFLUSH, mode)
             yield fd
@@ -56,26 +60,77 @@ def request(fd, command, timeout=4.0):
                 return result.decode()
             if command == "ping" and re.fullmatch(rb"OK PONG [0-9A-F]{6}", result):
                 return result.decode()
-            if command != "ping" and result == b"OK SENT":
+            if command == "echo" and result == b"OK ECHO":
+                return result.decode()
+            if command in ("fade", "cut", "to") and result == b"OK SENT":
                 return result.decode()
     raise TimeoutError("No matching reply. Outcome unknown. No retry.")
 
 
+def handshake(fd):
+    # Only the initial local echo may be retried. Each gets a fresh tag.
+    for _ in range(6):
+        try:
+            result = request(fd, "echo", timeout=0.5)
+        except TimeoutError:
+            continue
+        if result == "OK ECHO":
+            return
+        raise OSError(f"Unexpected handshake reply: {result}")
+    raise TimeoutError("No ADA echo. Check the native USB port and firmware.")
+
+
+def benchmark(fd, idle=False):
+    warmup, count = 10, 100 if idle else 1000
+    total = warmup + count
+    mode = "with 100-1000 ms gaps (~55 s)" if idle else "back-to-back"
+    print(f"{warmup} warm-ups, then {count} echoes {mode}...")
+    samples = []
+    for i in range(total):
+        if idle and i >= warmup:
+            time.sleep(random.uniform(0.1, 1.0))
+        start = time.monotonic_ns()
+        try:
+            result = request(fd, "echo")
+        except OSError as error:
+            raise OSError(f"Echo {i + 1}/{total} failed. {error}") from error
+        elapsed = (time.monotonic_ns() - start) / 1_000_000
+        if result != "OK ECHO":
+            raise OSError(f"Echo {i + 1}/{total} returned {result}")
+        if i >= warmup:
+            samples.append(elapsed)
+
+    samples.sort()
+    print(f"Echo RTT (ms), n={len(samples)}")
+    print(f"min {samples[0]:.3f}  median {statistics.median(samples):.3f}  "
+          f"mean {statistics.fmean(samples):.3f}")
+    p95 = samples[math.ceil(0.95 * count) - 1]
+    p99 = samples[math.ceil(0.99 * count) - 1]
+    print(f"p95 {p95:.3f}  p99 {p99:.3f}  "
+          f"max {samples[-1]:.3f}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("port", help="S3 console, e.g. /dev/cu.usbserial-...")
+    parser.add_argument("port", help="Native USB, e.g. /dev/cu.usbmodem...")
     args = parser.parse_args()
     with console(args.port) as fd:
-        print("ping, fade, cut, to, quit. Check the PONG suffix before lighting.")
+        print("Checking ADA USB connection...")
+        handshake(fd)
+        print("Ready. echo, bench, bench idle, ping, fade, cut, to, quit")
+        print("Check the PONG suffix before lighting.")
         selected = False
         while True:
             command = input("ada> ").strip()
             if command == "quit":
                 return
-            if command not in ("ping", "fade", "cut", "to"):
-                print("Expected ping, fade, cut, to or quit")
+            if command in ("bench", "bench idle"):
+                benchmark(fd, idle=command == "bench idle")
                 continue
-            if command != "ping" and not selected:
+            if command not in ("echo", "ping", "fade", "cut", "to"):
+                print("Expected echo, bench, bench idle, ping, fade, cut, to or quit")
+                continue
+            if command not in ("ping", "echo") and not selected:
                 print("Run ping first")
                 continue
             start = time.monotonic()
@@ -83,7 +138,7 @@ def main():
             print(f"{result}  {(time.monotonic() - start) * 1000:.1f} ms")
             if command == "ping":
                 selected = result.startswith("OK PONG ")
-            elif result not in ("OK SENT", "ERR COOLDOWN"):
+            elif result not in ("OK ECHO", "OK SENT", "ERR COOLDOWN"):
                 selected = False
 
 
