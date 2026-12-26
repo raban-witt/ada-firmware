@@ -21,6 +21,7 @@ add_executable(ada_tests main.cpp ${ADA_TEST_SOURCES})
 target_compile_features(ada_tests PRIVATE cxx_std_23)
 target_include_directories(ada_tests PRIVATE
     "${ADA_TEST_INCLUDE_DIR}"
+    "${ADA_COMPONENTS_DIR}/timing/include"
     "${ADA_COMPONENTS_DIR}/animation/include"
     "${ADA_COMPONENTS_DIR}/light/include"
     "${ADA_COMPONENTS_DIR}/protocol/include"
