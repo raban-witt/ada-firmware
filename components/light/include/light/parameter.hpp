@@ -1,5 +1,8 @@
 #pragma once
 
+#include <bit>
+#include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 
@@ -33,6 +36,13 @@ Contains(Parameter mask, Parameter parameters) noexcept {
 
 [[nodiscard]] constexpr bool IsValidMask(Parameter mask) noexcept {
   return mask != Parameter::None && Contains(Parameter::All, mask);
+}
+
+// Requires one parameter, never a combined mask.
+[[nodiscard]] constexpr std::size_t IndexOf(Parameter parameter) noexcept {
+  const auto bits{std::to_underlying(parameter)};
+  assert(IsValidMask(parameter) && std::has_single_bit(bits));
+  return static_cast<std::size_t>(std::countr_zero(bits));
 }
 
 }  // namespace light

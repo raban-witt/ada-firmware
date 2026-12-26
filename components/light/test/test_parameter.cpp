@@ -23,6 +23,15 @@ void TestParameterBits() {
   TEST_ASSERT_EQUAL_HEX8(0x20, std::to_underlying(Parameter::Brightness));
 }
 
+void TestIndividualParameterIndices() {
+  TEST_ASSERT_EQUAL_UINT32(0, light::IndexOf(Parameter::Red));
+  TEST_ASSERT_EQUAL_UINT32(1, light::IndexOf(Parameter::Green));
+  TEST_ASSERT_EQUAL_UINT32(2, light::IndexOf(Parameter::Blue));
+  TEST_ASSERT_EQUAL_UINT32(3, light::IndexOf(Parameter::White));
+  TEST_ASSERT_EQUAL_UINT32(4, light::IndexOf(Parameter::Temperature));
+  TEST_ASSERT_EQUAL_UINT32(5, light::IndexOf(Parameter::Brightness));
+}
+
 void TestCombinedMasks() {
   TEST_ASSERT_EQUAL_HEX8(0x07, std::to_underlying(Parameter::Rgb));
   TEST_ASSERT_EQUAL_HEX8(0x0F, std::to_underlying(Parameter::Rgbw));
@@ -84,6 +93,7 @@ int RunParameterTests() {
   UNITY_BEGIN();
 
   RUN_TEST(TestParameterBits);
+  RUN_TEST(TestIndividualParameterIndices);
   RUN_TEST(TestCombinedMasks);
   RUN_TEST(TestMaskUnion);
   RUN_TEST(TestMaskIntersection);

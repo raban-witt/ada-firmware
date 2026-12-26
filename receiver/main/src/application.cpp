@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <span>
 
 #include <esp_log.h>
@@ -14,6 +15,7 @@
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
 
+#include "cue_slot.hpp"
 #include "espnow.hpp"
 #include "groups/membership.hpp"
 #include "groups/storage.hpp"
@@ -196,6 +198,71 @@ void HandleOutputCommand(
   }
 }
 
+// Owned exclusively by ApplicationTask. A reboot releases the binding.
+receiver::CueSlot cue_slot;
+std::optional<espnow::MacAddress> cue_controller;
+
+void HandlePrepare(
+  const espnow::ReceivedPacket& packet,
+  const protocol::HeaderDescriptor& header,
+  std::span<const std::uint8_t> payload
+) {
+  using protocol::CommandId;
+  // Never send a burst of responses to a broadcast or multicast Prepare.
+  if ((packet.destination.front() & 1u) != 0) {
+    return;
+  }
+
+  const auto reply{[&packet, &header](CommandId status) {
+    SendResponse(packet.source, header.packet_id, status);
+  }};
+  if (header.group_id != protocol::kNoGroup) {
+    reply(CommandId::ResponseUnsupported);
+    return;
+  }
+
+  const auto command{protocol::Prepare::Decode(payload)};
+  if (!command) {
+    reply(CommandId::ResponseInvalidPayload);
+    return;
+  }
+  if (cue_controller && *cue_controller != packet.source) {
+    reply(CommandId::ResponseConflict);
+    return;
+  }
+
+  const auto result{cue_slot.Prepare(command->key, command->update)};
+  if (result == receiver::PrepareResult::Conflict) {
+    reply(CommandId::ResponseConflict);
+    return;
+  }
+  cue_controller = packet.source;
+  reply(CommandId::ResponseOk);
+}
+
+void HandleGo(
+  const Reception& reception,
+  std::span<const std::uint8_t> payload
+) {
+  if (!cue_controller || *cue_controller != reception.packet.source) {
+    return;
+  }
+  const auto command{protocol::Go::Decode(payload)};
+  if (!command) {
+    return;
+  }
+  const auto* update{cue_slot.Find(command->key)};
+  if (!update) {
+    return;
+  }
+
+  if (output::Submit({*update, reception.received_at})) {
+    cue_slot.Consume(command->key);
+  } else {
+    ESP_LOGW(kTag, "Output queue full, retained prepared cue");
+  }
+}
+
 void ProcessReceivedPacket(const Reception& reception) {
   using protocol::CommandId;
 
@@ -237,6 +304,14 @@ void ProcessReceivedPacket(const Reception& reception) {
 
     case CommandId::LightFadeFromTo:
       HandleOutputCommand<protocol::LightFadeFromTo>(reception, id, payload);
+      break;
+
+    case CommandId::Prepare:
+      HandlePrepare(packet, *header, payload);
+      break;
+
+    case CommandId::Go:
+      HandleGo(reception, payload);
       break;
 
     case CommandId::GetState:

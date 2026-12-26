@@ -55,12 +55,13 @@ class Engine {
   ) noexcept {
     animation::EasingCache cache{};
 
-    for (auto&& [fade, transition, descriptor] :
-         std::views::zip(fades_, update.Transitions(), detail::kParameters)) {
+    for (auto&& [fade, descriptor] :
+         std::views::zip(fades_, detail::kParameters)) {
       if (!Contains(update.Mask(), descriptor.parameter)) {
         continue;
       }
 
+      const auto& transition{update.Get(descriptor.parameter)};
       if (transition.duration == 0) {
         fade = animation::Fade{.to = transition.to};
         continue;

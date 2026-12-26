@@ -21,9 +21,13 @@ int RunAll() {
   failures += RunPingTests();
   failures += RunResponseTests();
   failures += RunLightStateTests();
+  failures += RunLightUpdateTests();
   failures += RunLightSetTests();
   failures += RunFadeToTests();
   failures += RunFadeFromToTests();
+  failures += RunPrepareTests();
+  failures += RunGoTests();
+  failures += RunCueSlotTests();
   failures += RunMembershipTests();
   failures += RunDutyTests();
   failures += RunProbeTests();

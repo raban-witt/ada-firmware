@@ -20,6 +20,41 @@ static_assert(std::is_trivially_copyable_v<Update>);
 constexpr animation::Timestamp kStart{1'000'000};
 constexpr animation::Duration kSecond{1'000'000};
 
+void TestGetByParameter() {
+  Update update;
+  update.Set(Parameter::All, State{1, 2, 3, 4, 5000, 6});
+
+  TEST_ASSERT_EQUAL_UINT16(1, update.Get(Parameter::Red).to);
+  TEST_ASSERT_EQUAL_UINT16(2, update.Get(Parameter::Green).to);
+  TEST_ASSERT_EQUAL_UINT16(3, update.Get(Parameter::Blue).to);
+  TEST_ASSERT_EQUAL_UINT16(4, update.Get(Parameter::White).to);
+  TEST_ASSERT_EQUAL_UINT16(5000, update.Get(Parameter::Temperature).to);
+  TEST_ASSERT_EQUAL_UINT16(6, update.Get(Parameter::Brightness).to);
+}
+
+void TestAssignReplacesOneTransition() {
+  Update update;
+  const light::Transition fade{
+    .duration = kSecond,
+    .from = 0,
+    .to = 8000,
+    .easing = Easing::QuadIn,
+  };
+  update.Assign(Parameter::Red, fade);
+  update.Assign(Parameter::Brightness, fade);
+  update.Assign(Parameter::Red, {.duration = 0, .from = 15, .to = 42});
+
+  const light::Transition immediate{.to = 42};
+  TEST_ASSERT_TRUE(update.Mask() == (Parameter::Red | Parameter::Brightness));
+  TEST_ASSERT_TRUE(update.Get(Parameter::Red) == immediate);
+  TEST_ASSERT_TRUE(update.Get(Parameter::Brightness) == fade);
+  Engine engine;
+  engine.Apply(update, kStart);
+  const auto state{engine.StateAt(kStart + kSecond / 2)};
+  TEST_ASSERT_EQUAL_UINT16(42, state.red);
+  TEST_ASSERT_EQUAL_UINT16(2000, state.brightness);
+}
+
 void TestEmptyUpdatePreservesRunningFade() {
   Engine engine;
   engine.To(
@@ -145,6 +180,8 @@ void TestToSamplesRunningFadeAtApplyTime() {
 int RunUpdateTests() {
   UNITY_BEGIN();
 
+  RUN_TEST(TestGetByParameter);
+  RUN_TEST(TestAssignReplacesOneTransition);
   RUN_TEST(TestEmptyUpdatePreservesRunningFade);
   RUN_TEST(TestSetReplacesOnlySelectedTransitions);
   RUN_TEST(TestToReplacesExplicitStartDurationAndEasing);

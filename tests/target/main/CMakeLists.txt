@@ -4,6 +4,7 @@ idf_component_register(
     SRCS "main.cpp" ${ADA_TEST_SOURCES}
     PRIV_INCLUDE_DIRS "${ADA_TEST_INCLUDE_DIR}" "../../../athom/main"
         "../../../controller/main/include"
+        "../../../receiver/main/include"
     PRIV_REQUIRES animation light protocol groups light_pwm athom_board timing
         unity log
 )

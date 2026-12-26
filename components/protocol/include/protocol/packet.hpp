@@ -17,7 +17,7 @@ concept Command = requires(
   std::span<std::uint8_t, T::kPayloadLength> output,
   std::span<const std::uint8_t> input
 ) {
-  requires IsKnownCommand(T::kCommandId) && !IsResponse(T::kCommandId);
+  requires !IsResponse(T::kCommandId);
   { command.Encode(output) } noexcept -> std::same_as<void>;
   { T::Decode(input) } noexcept -> std::same_as<std::optional<T>>;
 };

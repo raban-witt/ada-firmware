@@ -25,29 +25,18 @@ enum class CommandId : std::uint8_t {
   LightSet = 0x10,
   LightFadeTo = 0x11,
   LightFadeFromTo = 0x12,
+  Prepare = 0x20,
+  Go = 0x21,
   ResponseOk = 0xF0,
   ResponseUnsupported = 0xF1,
   ResponseInvalidPayload = 0xF2,
+  ResponseConflict = 0xF3,
 };
 
 [[nodiscard]] constexpr bool IsResponse(CommandId id) noexcept {
   return id == CommandId::ResponseOk || id == CommandId::ResponseUnsupported ||
-         id == CommandId::ResponseInvalidPayload;
-}
-
-[[nodiscard]] constexpr bool IsKnownCommand(CommandId id) noexcept {
-  switch (id) {
-    case CommandId::Ping:
-    case CommandId::GetState:
-    case CommandId::GetConfig:
-    case CommandId::GetInfo:
-    case CommandId::LightSet:
-    case CommandId::LightFadeTo:
-    case CommandId::LightFadeFromTo:
-      return true;
-    default:
-      return IsResponse(id);
-  }
+         id == CommandId::ResponseInvalidPayload ||
+         id == CommandId::ResponseConflict;
 }
 
 struct HeaderDescriptor {
@@ -62,7 +51,6 @@ constexpr void EncodeHeader(
   std::span<std::uint8_t, kHeaderLength> header,
   const HeaderDescriptor& descriptor
 ) noexcept {
-  assert(IsKnownCommand(descriptor.command_id));
   assert(!IsResponse(descriptor.command_id) || descriptor.group_id == kNoGroup);
 
   WriteUint16LE(header, 0, descriptor.packet_id);
@@ -89,7 +77,8 @@ constexpr void EncodeHeader(
 ) noexcept {
   const auto id{static_cast<CommandId>(header[3])};
   const auto group{ExtractGroupId(header)};
-  if (!IsKnownCommand(id) || (IsResponse(id) && group != kNoGroup)) {
+  // Dispatch decides which request IDs the application supports.
+  if (IsResponse(id) && group != kNoGroup) {
     return std::nullopt;
   }
 

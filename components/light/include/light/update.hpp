@@ -4,7 +4,6 @@
 #include <cassert>
 #include <cstdint>
 #include <optional>
-#include <ranges>
 
 #include "animation/fade.hpp"
 #include "light/detail/parameter_descriptor.hpp"
@@ -18,6 +17,8 @@ struct Transition {
   std::optional<std::uint16_t> from{};
   std::uint16_t to{};
   animation::Easing easing{animation::Easing::Linear};
+
+  constexpr bool operator==(const Transition&) const = default;
 };
 
 // Each write replaces the entire transition for the selected parameters.
@@ -47,12 +48,25 @@ class Update {
     Assign(mask, &from, to, duration, easing);
   }
 
-  [[nodiscard]] constexpr Parameter Mask() const noexcept {
-    return mask_;
+  constexpr void Assign(Parameter parameter, const Transition& value) noexcept {
+    assert(animation::IsValidEasing(value.easing));
+
+    // A zero-duration fade has the same representation as Set.
+    transitions_[IndexOf(parameter)] =
+      value.duration == 0 ? Transition{.to = value.to} : value;
+    mask_ = mask_ | parameter;
   }
 
-  [[nodiscard]] constexpr const auto& Transitions() const noexcept {
-    return transitions_;
+  [[nodiscard]] constexpr const Transition& Get(
+    Parameter parameter
+  ) const noexcept {
+    return transitions_[IndexOf(parameter)];
+  }
+
+  constexpr bool operator==(const Update&) const = default;
+
+  [[nodiscard]] constexpr Parameter Mask() const noexcept {
+    return mask_;
   }
 
  private:
@@ -64,22 +78,18 @@ class Update {
     animation::Easing easing
   ) noexcept {
     assert(IsValidMask(mask));
-    assert(animation::IsValidEasing(easing));
 
-    mask_ = mask_ | mask;
-    for (auto&& [transition, descriptor] :
-         std::views::zip(transitions_, detail::kParameters)) {
-      const auto& [parameter, member]{descriptor};
+    for (const auto& [parameter, member] : detail::kParameters) {
       if (!Contains(mask, parameter)) {
         continue;
       }
 
-      transition = Transition{
+      Assign(parameter, {
         .duration = duration,
         .from = from ? std::optional{from->*member} : std::nullopt,
         .to = to.*member,
         .easing = easing,
-      };
+      });
     }
   }
 
