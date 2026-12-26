@@ -1,7 +1,6 @@
 #include "output.hpp"
 
 #include <cstdint>
-#include <variant>
 
 #include <driver/gptimer.h>
 #include <esp_check.h>
@@ -15,8 +14,6 @@
 #include "animation/fade.hpp"
 #include "board.hpp"
 #include "light/engine.hpp"
-#include "protocol/fade.hpp"
-#include "protocol/set.hpp"
 #include "queue.hpp"
 #include "timing/time.hpp"
 
@@ -41,7 +38,7 @@ constexpr BaseType_t kTaskCore{0};
 constexpr BaseType_t kTaskCore{1};
 #endif
 
-esp_raii::Queue<ReceivedCommand, kQueueDepth> output_queue;
+esp_raii::Queue<ReceivedUpdate, kQueueDepth> output_queue;
 TaskHandle_t output_task{nullptr};
 
 class FrameTimer {
@@ -136,9 +133,9 @@ class Output {
     while (true) {
       ulTaskNotifyTake(pdTRUE, wait);
 
-      ProcessCommands();
+      ProcessUpdates();
 
-      // Sample after draining: a command can arrive while we process the batch.
+      // Sample after draining: an update can arrive while we process the batch.
       const auto now{timing::Now().time_since_epoch().count()};
       wait = Update(now) ? portMAX_DELAY : kRetryInterval;
     }
@@ -147,8 +144,8 @@ class Output {
  private:
   light::Engine engine_{};
 
-  void ProcessCommands() noexcept {
-    ReceivedCommand received{};
+  void ProcessUpdates() noexcept {
+    ReceivedUpdate received{};
 
     for (UBaseType_t i{}; i < kQueueDepth && output_queue.Receive(received, 0);
          ++i) {
@@ -158,35 +155,8 @@ class Output {
         static_cast<long long>((timing::Now() - received.received_at).count())
       );
       const auto start{received.received_at.time_since_epoch().count()};
-      std::visit(
-        [this, start](const auto& cmd) { Apply(cmd, start); }, received.command
-      );
+      engine_.Apply(received.update, start);
     }
-  }
-
-  void Apply(const protocol::LightSet& command, animation::Timestamp) noexcept {
-    engine_.Set(command.mask, command.state);
-  }
-
-  void Apply(
-    const protocol::LightFadeTo& command,
-    animation::Timestamp now
-  ) noexcept {
-    engine_.To(command.mask, command.to, command.duration, command.easing, now);
-  }
-
-  void Apply(
-    const protocol::LightFadeFromTo& command,
-    animation::Timestamp now
-  ) noexcept {
-    engine_.FromTo(
-      command.mask,
-      command.from,
-      command.to,
-      command.duration,
-      command.easing,
-      now
-    );
   }
 
   [[nodiscard]] bool Update(animation::Timestamp now) noexcept {
@@ -234,8 +204,8 @@ esp_err_t Start() {
   return ESP_OK;
 }
 
-bool Submit(const ReceivedCommand& command) noexcept {
-  if (!output_queue.Send(command, 0)) {
+bool Submit(const ReceivedUpdate& received) noexcept {
+  if (!output_queue.Send(received, 0)) {
     return false;
   }
 

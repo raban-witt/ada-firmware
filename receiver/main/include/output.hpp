@@ -2,13 +2,13 @@
 
 #include <esp_err.h>
 
-#include "protocol/light_command.hpp"
+#include "light/update.hpp"
 #include "timing/time.hpp"
 
 namespace output {
 
-struct ReceivedCommand {
-  protocol::LightCommand command;
+struct ReceivedUpdate {
+  light::Update update;
   timing::LocalTime received_at;
 };
 
@@ -16,6 +16,6 @@ struct ReceivedCommand {
 
 [[nodiscard]] esp_err_t Start();
 
-[[nodiscard]] bool Submit(const ReceivedCommand& command) noexcept;
+[[nodiscard]] bool Submit(const ReceivedUpdate& received) noexcept;
 
 }  // namespace output

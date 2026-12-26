@@ -17,6 +17,7 @@
 #include "espnow.hpp"
 #include "groups/membership.hpp"
 #include "groups/storage.hpp"
+#include "light/update.hpp"
 #include "output.hpp"
 #include "protocol.hpp"
 #include "queue.hpp"
@@ -140,6 +141,36 @@ void SendResponse(
   }
 }
 
+[[nodiscard]] light::Update ToUpdate(
+  const protocol::LightSet& command
+) noexcept {
+  light::Update update{};
+  update.Set(command.mask, command.state);
+  return update;
+}
+
+[[nodiscard]] light::Update ToUpdate(
+  const protocol::LightFadeTo& command
+) noexcept {
+  light::Update update{};
+  update.To(command.mask, command.to, command.duration, command.easing);
+  return update;
+}
+
+[[nodiscard]] light::Update ToUpdate(
+  const protocol::LightFadeFromTo& command
+) noexcept {
+  light::Update update{};
+  update.FromTo(
+    command.mask,
+    command.from,
+    command.to,
+    command.duration,
+    command.easing
+  );
+  return update;
+}
+
 template <protocol::Command T>
 void HandleOutputCommand(
   const Reception& reception,
@@ -157,8 +188,11 @@ void HandleOutputCommand(
     return;
   }
 
-  if (!output::Submit({*command, reception.received_at})) {
-    ESP_LOGW(kTag, "Output queue full, dropped command");
+  if (!output::Submit({
+        .update = ToUpdate(*command),
+        .received_at = reception.received_at,
+      })) {
+    ESP_LOGW(kTag, "Output queue full, dropped update");
   }
 }
 
