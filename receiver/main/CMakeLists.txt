@@ -6,6 +6,7 @@ idf_component_register(
         "include"
     PRIV_REQUIRES
         animation
+        timing
         light
         light_pwm
         athom_board

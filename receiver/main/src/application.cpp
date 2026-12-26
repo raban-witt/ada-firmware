@@ -20,15 +20,21 @@
 #include "output.hpp"
 #include "protocol.hpp"
 #include "queue.hpp"
+#include "timing/time.hpp"
 
 namespace application {
 namespace {
 
 constexpr char kTag[]{"Application"};
 
+struct Reception {
+  espnow::ReceivedPacket packet;
+  timing::LocalTime received_at;
+};
+
 groups::Membership membership;
 
-esp_raii::Queue<espnow::ReceivedPacket, 8> rx_queue;
+esp_raii::Queue<Reception, 8> rx_queue;
 TaskHandle_t application_task{nullptr};
 
 std::atomic<std::uint32_t> rx_overflows{};
@@ -38,6 +44,9 @@ void HandleReceivedPacket(
   const std::uint8_t* data,
   int len
 ) noexcept {
+  // Local callback entry, before filtering, copying and queueing.
+  const auto received_at{timing::Now()};
+
   if (!data || len < static_cast<int>(protocol::kHeaderLength)) {
     return;
   }
@@ -53,13 +62,13 @@ void HandleReceivedPacket(
     return;
   }
 
-  espnow::ReceivedPacket packet{};
+  Reception reception{.packet = {}, .received_at = received_at};
 
-  if (!espnow::CopyReceivedPacket(info, data, len, packet)) {
+  if (!espnow::CopyReceivedPacket(info, data, len, reception.packet)) {
     return;
   }
 
-  if (!rx_queue.Send(packet, 0)) {
+  if (!rx_queue.Send(reception, 0)) {
     rx_overflows.fetch_add(1, std::memory_order_relaxed);
   }
 }
@@ -133,25 +142,30 @@ void SendResponse(
 
 template <protocol::Command T>
 void HandleOutputCommand(
-  espnow::MacAddressView source,
+  const Reception& reception,
   protocol::PacketId id,
   std::span<const std::uint8_t> payload
 ) {
   const auto command{T::Decode(payload)};
 
   if (!command) {
-    SendResponse(source, id, protocol::CommandId::ResponseInvalidPayload);
+    SendResponse(
+      reception.packet.source,
+      id,
+      protocol::CommandId::ResponseInvalidPayload
+    );
     return;
   }
 
-  if (!output::Submit(*command)) {
+  if (!output::Submit({*command, reception.received_at})) {
     ESP_LOGW(kTag, "Output queue full, dropped command");
   }
 }
 
-void ProcessReceivedPacket(const espnow::ReceivedPacket& packet) {
+void ProcessReceivedPacket(const Reception& reception) {
   using protocol::CommandId;
 
+  const auto& packet{reception.packet};
   const auto bytes{packet.payload()};
 
   if (bytes.size() < protocol::kHeaderLength) {
@@ -180,19 +194,15 @@ void ProcessReceivedPacket(const espnow::ReceivedPacket& packet) {
       break;
 
     case CommandId::LightSet:
-      HandleOutputCommand<protocol::LightSet>(packet.source, id, payload);
+      HandleOutputCommand<protocol::LightSet>(reception, id, payload);
       break;
 
     case CommandId::LightFadeTo:
-      HandleOutputCommand<protocol::LightFadeTo>(packet.source, id, payload);
+      HandleOutputCommand<protocol::LightFadeTo>(reception, id, payload);
       break;
 
     case CommandId::LightFadeFromTo:
-      HandleOutputCommand<protocol::LightFadeFromTo>(
-        packet.source,
-        id,
-        payload
-      );
+      HandleOutputCommand<protocol::LightFadeFromTo>(reception, id, payload);
       break;
 
     case CommandId::GetState:
@@ -209,13 +219,13 @@ void ProcessReceivedPacket(const espnow::ReceivedPacket& packet) {
 void ApplicationTask(void*) {
   constexpr auto report_interval{pdMS_TO_TICKS(1000)};
 
-  espnow::ReceivedPacket packet{};
+  Reception reception{};
 
   std::uint32_t reported_overflows{};
   auto last_report{xTaskGetTickCount() - report_interval};
 
   while (true) {
-    if (!rx_queue.Receive(packet)) {
+    if (!rx_queue.Receive(reception)) {
       continue;
     }
 
@@ -237,7 +247,7 @@ void ApplicationTask(void*) {
       }
     }
 
-    ProcessReceivedPacket(packet);
+    ProcessReceivedPacket(reception);
   }
 }
 

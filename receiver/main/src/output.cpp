@@ -19,6 +19,7 @@
 #include "protocol/fade.hpp"
 #include "protocol/set.hpp"
 #include "queue.hpp"
+#include "timing/time.hpp"
 
 namespace output {
 namespace {
@@ -41,7 +42,7 @@ constexpr BaseType_t kTaskCore{0};
 constexpr BaseType_t kTaskCore{1};
 #endif
 
-esp_raii::Queue<protocol::LightCommand, kQueueDepth> output_queue;
+esp_raii::Queue<ReceivedCommand, kQueueDepth> output_queue;
 TaskHandle_t output_task{nullptr};
 
 class FrameTimer {
@@ -148,11 +149,19 @@ class Output {
   light::Engine engine_{};
 
   void ProcessCommands(animation::Timestamp now) noexcept {
-    protocol::LightCommand command{};
+    ReceivedCommand received{};
 
-    for (UBaseType_t i{}; i < kQueueDepth && output_queue.Receive(command, 0);
+    for (UBaseType_t i{}; i < kQueueDepth && output_queue.Receive(received, 0);
          ++i) {
-      std::visit([this, now](const auto& cmd) { Apply(cmd, now); }, command);
+      ESP_LOGD(
+        kTag,
+        "RX callback to output task: %lld us",
+        static_cast<long long>((timing::Now() - received.received_at).count())
+      );
+      std::visit(
+        [this, now](const auto& cmd) { Apply(cmd, now); },
+        received.command
+      );
     }
   }
 
@@ -226,7 +235,7 @@ esp_err_t Start() {
   return ESP_OK;
 }
 
-bool Submit(const protocol::LightCommand& command) noexcept {
+bool Submit(const ReceivedCommand& command) noexcept {
   if (!output_queue.Send(command, 0)) {
     return false;
   }
