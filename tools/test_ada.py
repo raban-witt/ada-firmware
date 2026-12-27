@@ -5,7 +5,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from tools import ada
+from tools import ada, bench_tx
 
 
 @patch.object(ada.time, "sleep", return_value=None)
@@ -242,3 +242,40 @@ class DirectTests(unittest.TestCase):
         with patch.object(ada, "request", return_value="OK BROADCAST") as send:
             self.assertEqual(ada.manual(1, "fade all", None), "OK BROADCAST")
             self.assertEqual(send.call_args.kwargs["payload"][:7], bytes([255] * 6 + [0]))
+
+
+class TxTraceTests(unittest.TestCase):
+    def test_wire_and_non_overlapping_durations(self):
+        data = bytes.fromhex("02 02 22 34 12 02 01 02 03 04 05 "
+                             "01000000 0a000000 0c940000 66940000 f4010000")
+        row = bench_tx.decode(data)
+        self.assertEqual(row["mac"], "02:01:02:03:04:05")
+        self.assertEqual(row["packet"], 0x1234)
+        self.assertEqual(row["result"], "failed")
+        self.assertEqual(row["callback_us"], 37900)
+        self.assertEqual(row["resume_us"], 100)
+        self.assertEqual(row["total_us"], 38500)
+
+    def test_early_callback_and_timeout(self):
+        for result, callback, resume in [(0, 3, 3), (3, 0, None), (1, 0, None)]:
+            data = bench_tx.RECORD.pack(2, result, 34, 1, bytes(6), 0, 5, callback, 1, 0)
+            row = bench_tx.decode(data)
+            self.assertEqual(row["resume_us"], resume)
+            self.assertEqual(row["callback_us"], callback or None)
+
+    @patch.object(ada.time, "sleep")
+    def test_overflow_rejects_partial_results(self, _sleep):
+        replies = ["OK PREPARING 00000001 00000002", "OK READY 00000001 00000002 2000 1"]
+        with patch.object(ada, "request", side_effect=replies) as request, \
+                patch.object(ada, "exchange", side_effect=[bytes(1), bytes([0, 64, 1, 0, 0, 0])]):
+            with self.assertRaisesRegex(OSError, "1 dropped"):
+                bench_tx.capture(1, b"cue")
+        self.assertEqual([call.args[1] for call in request.call_args_list], ["prepare", "status"])
+
+    def test_prepare_timeout_stops_trace_without_retry(self):
+        with patch.object(ada, "request", side_effect=TimeoutError) as request, \
+                patch.object(ada, "exchange", side_effect=[bytes(1), bytes(6)]) as exchange:
+            with self.assertRaises(TimeoutError):
+                bench_tx.capture(1, b"cue")
+        request.assert_called_once()
+        self.assertEqual([call.args[2] for call in exchange.call_args_list], [b"\x01", b"\x02"])

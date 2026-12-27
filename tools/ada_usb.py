@@ -8,7 +8,7 @@ MAX_PAYLOAD = 4096
 MAX_RAW = MAX_PAYLOAD + 9
 MAX_ENCODED = MAX_RAW + MAX_RAW // 254 + 1
 COMMANDS = {"echo": 1, "ping": 2, "ping all": 3, "status": 4,
-            "go": 6, "prepare": 11, "direct": 12}
+            "go": 6, "prepare": 11, "direct": 12, "tx trace": 13}
 BROADCAST = bytes([255]) * 6
 ERRORS = ("UNKNOWN", "INVALID_PAYLOAD", "BUSY", "NO_TARGET", "DISCOVERY",
           "SESSION", "COOLDOWN", "CUE", "SEND", "RADIO_FAULT")

@@ -12,6 +12,7 @@
 #include "controller/direct.hpp"
 #include "controller/radio.hpp"
 #include "controller/serial.hpp"
+#include "controller/tx_trace.hpp"
 #include "protocol/go.hpp"
 #include "timing/time.hpp"
 
@@ -132,6 +133,15 @@ class Application {
 
   Status Execute(serial::Frame frame, Response& reply) {
     const auto command{static_cast<Command>(frame.opcode)};
+    if (command == Command::TxTrace) {
+      static_assert(kReplySize >= 1 + TxTrace::kRecordSize);
+      const auto size{tx_trace.Handle(frame.payload, std::span{reply.bytes}.subspan(1))};
+      if (!size) {
+        return Status::InvalidPayload;
+      }
+      reply.size += *size;
+      return Status::Ok;
+    }
     if (command == Command::Direct) {
       return ExecuteDirect(frame.payload);
     }

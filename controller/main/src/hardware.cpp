@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <optional>
 
 #include <driver/usb_serial_jtag.h>
 #include <esp_check.h>
@@ -13,6 +14,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include "controller/tx_trace.hpp"
 #include "espnow.hpp"
 #include "protocol/header.hpp"
 #include "queue.hpp"
@@ -25,13 +27,18 @@ constexpr std::uint32_t kUsbBufferSize{512};
 constexpr auto kSendTimeout{pdMS_TO_TICKS(1000)};
 constexpr auto kDiscoveryTimeout{pdMS_TO_TICKS(600)};
 
+struct Completion {
+  timing::LocalTime received;
+  bool success;
+};
+
 esp_raii::Queue<Reply, kReplyDepth> reply_queue;
-esp_raii::Queue<bool, 1> send_queue;
+esp_raii::Queue<Completion, 1> send_queue;
 
 std::atomic<bool> overflow{};
 
 void OnSent(const esp_now_send_info_t*, esp_now_send_status_t status) noexcept {
-  (void)send_queue.Send(status == ESP_NOW_SEND_SUCCESS);
+  (void)send_queue.Send({timing::Now(), status == ESP_NOW_SEND_SUCCESS});
 }
 
 void OnReceive(
@@ -92,11 +99,25 @@ bool EspNow::AddPeer(const espnow::MacAddress& address) {
   esp_now_peer_info_t peer{};
   peer.ifidx = WIFI_IF_STA;
   std::ranges::copy(address, peer.peer_addr);
-  return esp_now_add_peer(&peer) == ESP_OK;
+  const auto start{timing::Now()};
+  const bool ok{esp_now_add_peer(&peer) == ESP_OK};
+  const auto end{timing::Now()};
+  tx_trace.Record(
+    TxTrace::Operation::Add, ok ? TxTrace::Result::Ok : TxTrace::Result::Rejected,
+    address, {start, end}
+  );
+  return ok;
 }
 
 bool EspNow::RemovePeer(const espnow::MacAddress& address) {
-  return esp_now_del_peer(address.data()) == ESP_OK;
+  const auto start{timing::Now()};
+  const bool ok{esp_now_del_peer(address.data()) == ESP_OK};
+  const auto end{timing::Now()};
+  tx_trace.Record(
+    TxTrace::Operation::Remove, ok ? TxTrace::Result::Ok : TxTrace::Result::Rejected,
+    address, {start, end}
+  );
+  return ok;
 }
 
 void EspNow::ClearOverflow() noexcept {
@@ -114,24 +135,39 @@ void EspNow::WaitForReplies() {
 std::expected<void, SendError> EspNow::Send(
   const espnow::MacAddress& address, espnow::PayloadView data
 ) {
-  if (const auto result{esp_now_send(address.data(), data.data(), data.size())};
-      result != ESP_OK) {
+  using Result = TxTrace::Result;
+  const auto start{timing::Now()};
+  const auto result{esp_now_send(address.data(), data.data(), data.size())};
+  const auto returned{timing::Now()};
+  Completion completion{};
+  const bool received{result == ESP_OK && send_queue.Receive(completion, kSendTimeout)};
+  const auto resumed{timing::Now()};
+  const auto record{[&](Result outcome) {
+    tx_trace.Record(
+      TxTrace::Operation::Send, outcome, address,
+      {start, returned, resumed, timing::Now(),
+       received ? std::optional{completion.received} : std::nullopt},
+      data
+    );
+  }};
+
+  if (result != ESP_OK) {
     ESP_LOGE(kTag, "Cannot send packet: %s", esp_err_to_name(result));
+    record(Result::Rejected);
     return std::unexpected{SendError::Retryable};
   }
-
-  bool success{};
-  if (!send_queue.Receive(success, kSendTimeout)) {
+  if (!received) {
     // A late callback cannot be assigned to a subsequent command.
     ESP_LOGE(kTag, "Missing send callback. Reset S3.");
+    record(Result::Timeout);
     return std::unexpected{SendError::Fault};
   }
-
-  if (!success) {
+  if (!completion.success) {
     ESP_LOGE(kTag, "Transmission failed");
+    record(Result::Failed);
     return std::unexpected{SendError::Retryable};
   }
-
+  record(Result::Ok);
   return {};
 }
 

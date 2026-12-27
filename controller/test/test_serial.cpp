@@ -7,6 +7,7 @@
 
 #include "controller/cue_payload.hpp"
 #include "controller/serial.hpp"
+#include "controller/tx_trace.hpp"
 #include "protocol/go.hpp"
 #include "tests.hpp"
 
@@ -146,6 +147,73 @@ void TestEncoderBounds() {
   TEST_ASSERT_EQUAL_UINT32(0, Encode(small, {1, 0, wire}));
 }
 
+using controller::TxTrace;
+using Operation = TxTrace::Operation;
+using Result = TxTrace::Result;
+constexpr std::array<std::uint8_t, 1> kStart{1}, kStop{2};
+constexpr std::array<std::uint8_t, 2> kFirst{3, 0};
+constexpr espnow::MacAddress kPeer{2, 1, 2, 3, 4, 5};
+TxTrace trace;
+
+void TestTraceSnapshot() {
+  using namespace std::chrono_literals;
+  TEST_ASSERT_TRUE(trace.Handle(kStart, payload) == 0);
+  const auto t{timing::Now()};
+  const auto packet{protocol::EncodeHeader({0x1234, 0, protocol::CommandId::Prepare})};
+  trace.Record(Operation::Send, Result::Failed, kPeer,
+               {t, t + 10us, t + 38000us, t + 38500us, t + 37900us}, packet);
+  TEST_ASSERT_FALSE(trace.Handle(kFirst, payload));
+  TEST_ASSERT_TRUE(trace.Handle(kStop, payload) == 5);
+  TEST_ASSERT_EQUAL_UINT32(1, payload[0]);
+  TEST_ASSERT_TRUE(trace.Handle(kFirst, payload) == TxTrace::kRecordSize);
+  constexpr std::array<std::uint8_t, 11> prefix{2, 2, 0x22, 0x34, 0x12, 2, 1, 2, 3, 4, 5};
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(prefix.data(), payload.data(), prefix.size());
+  TEST_ASSERT_EQUAL_UINT32(10, protocol::ReadUint32LE(payload, 15));
+  TEST_ASSERT_EQUAL_UINT32(37900, protocol::ReadUint32LE(payload, 19));
+  TEST_ASSERT_EQUAL_UINT32(37990, protocol::ReadUint32LE(payload, 23));
+  TEST_ASSERT_EQUAL_UINT32(500, protocol::ReadUint32LE(payload, 27));
+}
+
+void TestTraceEarlyAndMissingCallbacks() {
+  using namespace std::chrono_literals;
+  const auto t{timing::Now()};
+  TEST_ASSERT_TRUE(trace.Handle(kStart, payload) == 0);
+  trace.Record(Operation::Send, Result::Ok, kPeer, {t, t + 5us, t + 6us, t + 7us, t + 3us});
+  trace.Record(Operation::Send, Result::Timeout, kPeer, {t, t, t + 1s});
+  trace.Record(Operation::Send, Result::Rejected, kPeer, {t, t + 2us});
+  TEST_ASSERT_TRUE(trace.Handle(kStop, payload) == 5);
+  TEST_ASSERT_TRUE(trace.Handle(kFirst, payload).has_value());
+  TEST_ASSERT_EQUAL_UINT32(3, protocol::ReadUint32LE(payload, 19));
+  constexpr std::array<std::uint8_t, 2> second{3, 1}, third{3, 2};
+  TEST_ASSERT_TRUE(trace.Handle(second, payload).has_value());
+  TEST_ASSERT_EQUAL_UINT32(3, payload[1]);
+  TEST_ASSERT_EQUAL_UINT32(0, protocol::ReadUint32LE(payload, 19));
+  TEST_ASSERT_EQUAL_UINT32(1000000, protocol::ReadUint32LE(payload, 23));
+  TEST_ASSERT_TRUE(trace.Handle(third, payload).has_value());
+  TEST_ASSERT_EQUAL_UINT32(1, payload[1]);
+}
+
+void TestTraceBoundsAndReset() {
+  const auto t{timing::Now()};
+  TEST_ASSERT_TRUE(trace.Handle(kStart, payload) == 0);
+  for (std::size_t i{}; i < TxTrace::kCapacity + 2; ++i) {
+    trace.Record(Operation::Add, Result::Ok, kPeer, {t, t});
+  }
+  TEST_ASSERT_FALSE(trace.Handle({}, payload));
+  TEST_ASSERT_FALSE(trace.Handle(kStop, {}));
+  TEST_ASSERT_TRUE(trace.Handle(kStop, payload) == 5);
+  TEST_ASSERT_EQUAL_UINT32(TxTrace::kCapacity, payload[0]);
+  TEST_ASSERT_EQUAL_UINT32(2, protocol::ReadUint32LE(payload, 1));
+  TEST_ASSERT_FALSE(trace.Handle(kFirst, {}));
+  TEST_ASSERT_TRUE(trace.Handle(kStart, payload) == 0);
+  TEST_ASSERT_TRUE(trace.Handle(kStop, payload) == 5);
+  trace.Record(Operation::Remove, Result::Ok, kPeer, {t, t});
+  TEST_ASSERT_FALSE(trace.Handle(kFirst, payload));
+  TEST_ASSERT_TRUE(trace.Handle(kStop, payload) == 5);
+  TEST_ASSERT_EQUAL_UINT32(0, payload[0]);
+  TEST_ASSERT_EQUAL_UINT32(0, protocol::ReadUint32LE(payload, 1));
+}
+
 }  // namespace
 
 int RunSerialTests() {
@@ -156,6 +224,9 @@ int RunSerialTests() {
   RUN_TEST(TestCorruptionIsDiscarded);
   RUN_TEST(TestReaderResynchronizes);
   RUN_TEST(TestEncoderBounds);
+  RUN_TEST(TestTraceSnapshot);
+  RUN_TEST(TestTraceEarlyAndMissingCallbacks);
+  RUN_TEST(TestTraceBoundsAndReset);
   RUN_TEST(TestCuePayloadRequiresExactCountAndLength);
   RUN_TEST(TestMaximumCueThroughUsb);
   return UNITY_END();

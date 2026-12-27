@@ -26,6 +26,7 @@ enum class Command : std::uint8_t {
   Go = 6,
   Prepare = 11,
   Direct = 12,
+  TxTrace = 13,
 };
 
 enum class Status : std::uint8_t {

@@ -23,7 +23,7 @@ outcome unknown. Never automatically repeat a lighting command or GO.
 
 ## Commands and replies
 
-Only Direct, Prepare and GO take a payload. GO takes a CueKey
+Direct, Prepare, GO and TX trace take a payload. GO takes a CueKey
 (nonzero session ID and nonzero cue ID, both uint32). Every response
 starts with a one-byte status. Extra bytes are listed below.
 
@@ -36,6 +36,7 @@ starts with a one-byte status. Extra bytes are listed below.
 | 06 | go | 00 if ready, 01 if sent without confirmation |
 | 0B | prepare FILE.json | 03 and CueKey |
 | 0C | direct FILE.json | 00 on send success |
+| 0D | bench_tx.py | 00 and diagnostic data below |
 
 | Cue status (hex) | Fields after status |
 |---|---|
@@ -128,3 +129,35 @@ CUE, SEND and RADIO_FAULT.
 The GO test vector uses request ID `0x12340078`, session `0xFFFFFFFF`
 and cue `0x80000000`. The complete frame including the delimiter is
 `03 06 78 07 34 12 FF FF FF FF 01 01 06 80 56 85 9C 19 00`.
+
+## TX trace (0D)
+
+Close the interactive client and start with an idle controller. Run
+`python3 tools/bench_tx.py PORT -n 5 --csv /tmp/ada-tx.csv` with the Athom
+receiver online. Override its MAC with `--mac`. Keep 02:00:00:00:00:01
+through 02:00:00:00:00:05 unused. Each run prepares OFF for all six
+addresses without GO. A final ping clears the controller cue on normal
+completion. The optional CSV must be a new file.
+
+- 01 resets and starts a capture. No response data after OK.
+- 02 freezes the first 64 events and returns uint8 count and uint32 dropped.
+- 03 followed by a zero-based uint8 index reads one frozen event.
+
+Each 31-byte event contains uint8 operation (0 add, 1 remove, 2 send),
+uint8 outcome (0 OK, 1 API rejection, 2 callback failure, 3 timeout),
+uint8 radio command and uint16 packet ID (both zero for peer operations),
+six MAC bytes and five uint32 microsecond values in order.
+
+| Field | Interval |
+|---|---|
+| start_us | Capture start to API entry, wraps after about 71 minutes |
+| api_us | API entry to return |
+| callback_us | API entry to callback entry, valid only for sends with outcome 0 or 2 |
+| wait_us | API return to completion queue read finishing |
+| post_us | Queue read finishing to recording, including error logging |
+
+For peer operations only start and API times apply. For sends the host
+computes total as API + wait + post, and resume as API + wait − callback
+when available. Callback time overlaps the other intervals and may precede
+API return. Send success reports the driver result. Prepare ACKs, internal
+MAC retry counts and optical latency are outside this measurement.

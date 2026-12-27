@@ -62,6 +62,13 @@ def request(fd, command, timeout=4.0, *, payload=b""):
         _, session, cue = command.split()
         name = "go"
         payload = struct.pack("<II", int(session, 16), int(cue, 16))
+    result = usb.reply(name, exchange(fd, name, payload, timeout))
+    if name == "direct" and result == "OK SENT" and payload.startswith(usb.BROADCAST):
+        return "OK BROADCAST"
+    return result
+
+
+def exchange(fd, name, payload, timeout=4.0):
     opcode = usb.COMMANDS[name]
     tag = secrets.randbits(32)
     frame = memoryview(usb.encode(opcode, tag, payload))
@@ -96,10 +103,7 @@ def request(fd, command, timeout=4.0, *, payload=b""):
             response = usb.decode(pending)
             pending.clear()
             if response and response[:2] == (opcode | 0x80, tag):
-                result = usb.reply(name, response[2])
-                if name == "direct" and result == "OK SENT" and payload.startswith(usb.BROADCAST):
-                    return "OK BROADCAST"
-                return result
+                return response[2]
     raise TimeoutError("No matching reply. Outcome unknown. No retry.")
 
 
