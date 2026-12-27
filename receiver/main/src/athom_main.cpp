@@ -15,6 +15,7 @@
 #include "maintenance/http.hpp"
 #include "output.hpp"
 #include "password.local.hpp"
+#include "prepare_stats_json.hpp"
 
 namespace {
 
@@ -83,6 +84,17 @@ esp_err_t Info(httpd_req_t* request) {
   }
 }
 
+esp_err_t Stats(httpd_req_t* request) {
+  receiver::PrepareStatsJson buffer{};
+  const auto json{receiver::FormatPrepareStats(buffer, application::GetPrepareStats())};
+  if (json.empty()) {
+    return httpd_resp_send_500(request);
+  }
+  httpd_resp_set_type(request, "application/json");
+  httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+  return httpd_resp_send(request, json.data(), json.size());
+}
+
 esp_err_t Reject(httpd_req_t* request) {
   httpd_resp_set_status(request, "409 Conflict");
   httpd_resp_set_hdr(request, "Connection", "close");
@@ -142,6 +154,12 @@ esp_err_t Return(httpd_req_t* request) {
       .uri = "/info",
       .method = HTTP_GET,
       .handler = Info,
+      .user_ctx = nullptr,
+    },
+    httpd_uri_t{
+      .uri = "/stats",
+      .method = HTTP_GET,
+      .handler = Stats,
       .user_ctx = nullptr,
     },
     httpd_uri_t{

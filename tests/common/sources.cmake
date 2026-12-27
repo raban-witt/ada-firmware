@@ -24,6 +24,7 @@ set(ADA_TEST_SOURCES
     "${ADA_COMPONENTS_DIR}/protocol/test/test_prepare.cpp"
     "${ADA_COMPONENTS_DIR}/protocol/test/test_go.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../../receiver/test/test_cue_slot.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../receiver/test/test_prepare_stats.cpp"
     "${ADA_COMPONENTS_DIR}/groups/test/test_membership.cpp"
     "${ADA_COMPONENTS_DIR}/light_pwm/test/test_duty.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../../athom/test/test_probe.cpp"

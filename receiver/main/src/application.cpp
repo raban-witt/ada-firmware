@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
+#include <expected>
 #include <optional>
 #include <span>
 
@@ -31,6 +32,12 @@ namespace application {
 namespace {
 
 constexpr char kTag[]{"Application"};
+
+using receiver::ReplyError;
+using ReplyResult = std::expected<void, ReplyError>;
+
+portMUX_TYPE stats_lock = portMUX_INITIALIZER_UNLOCKED;
+receiver::PrepareStats stats{};
 
 struct Reception {
   espnow::ReceivedPacket packet;
@@ -78,7 +85,8 @@ void HandleReceivedPacket(
   }
 
   const auto& packet{reception.packet};
-  if (header->command_id == protocol::CommandId::AddressedPrepare &&
+  const bool prepare{header->command_id == protocol::CommandId::AddressedPrepare};
+  if (prepare &&
       !espnow::AddressedPrepare::IsFor(
         packet.destination, packet.payload().subspan<protocol::kHeaderLength>(),
         local_address
@@ -86,7 +94,17 @@ void HandleReceivedPacket(
     return;
   }
 
+  if (prepare) {
+    portENTER_CRITICAL(&stats_lock);
+    ++stats.received;
+    portEXIT_CRITICAL(&stats_lock);
+  }
   if (!rx_queue.Send(reception, 0)) {
+    if (prepare) {
+      portENTER_CRITICAL(&stats_lock);
+      ++stats.queue_dropped;
+      portEXIT_CRITICAL(&stats_lock);
+    }
     rx_overflows.fetch_add(1, std::memory_order_relaxed);
   }
 }
@@ -104,7 +122,7 @@ void HandleSentPacket(
   assert(result == pdPASS);
 }
 
-[[nodiscard]] esp_err_t SendAndWait(
+[[nodiscard]] ReplyResult SendAndWait(
   espnow::MacAddressView destination,
   espnow::PayloadView payload
 ) noexcept {
@@ -113,7 +131,8 @@ void HandleSentPacket(
   };
 
   if (result != ESP_OK) {
-    return result;
+    ESP_LOGE(kTag, "Send failed: %s", esp_err_to_name(result));
+    return std::unexpected{ReplyError::Send};
   }
 
   std::uint32_t status{};
@@ -122,10 +141,14 @@ void HandleSentPacket(
     std::abort();
   }
 
-  return status == ESP_NOW_SEND_SUCCESS ? ESP_OK : ESP_FAIL;
+  if (status != ESP_NOW_SEND_SUCCESS) {
+    ESP_LOGE(kTag, "Response delivery failed");
+    return std::unexpected{ReplyError::Delivery};
+  }
+  return {};
 }
 
-void SendResponse(
+ReplyResult SendResponse(
   espnow::MacAddressView source,
   protocol::PacketId id,
   protocol::CommandId status
@@ -142,16 +165,12 @@ void SendResponse(
 
     if (result != ESP_OK) {
       ESP_LOGE(kTag, "Cannot add peer: %s", esp_err_to_name(result));
-      return;
+      return std::unexpected{ReplyError::Peer};
     }
   }
 
   const auto response{protocol::EncodeResponse(id, status)};
-  const auto result{SendAndWait(source, response)};
-
-  if (result != ESP_OK) {
-    ESP_LOGE(kTag, "Send failed: %s", esp_err_to_name(result));
-  }
+  return SendAndWait(source, response);
 }
 
 void HandleOutputCommand(
@@ -183,14 +202,29 @@ receiver::CueSlot cue_slot;
 std::optional<espnow::MacAddress> cue_controller;
 
 void HandlePrepare(
-  const espnow::ReceivedPacket& packet,
+  const Reception& reception,
   const protocol::HeaderDescriptor& header,
   espnow::PayloadView payload
 ) {
   using protocol::CommandId;
+  using receiver::PrepareResult;
+  const auto started{timing::Now()};
+  const auto& packet{reception.packet};
   // HandleReceivedPacket already checked the broadcast and target MAC.
-  const auto reply{[&packet, &header](CommandId status) {
-    SendResponse(packet.source, header.packet_id, status);
+  const auto reply{[&](CommandId status, PrepareResult result = PrepareResult::Conflict) {
+    const auto processed{timing::Now()};
+    portENTER_CRITICAL(&stats_lock);
+    receiver::RecordPrepare(
+      stats, result, started - reception.received_at, processed - started
+    );
+    portEXIT_CRITICAL(&stats_lock);
+
+    const auto sending{timing::Now()};
+    const auto outcome{SendResponse(packet.source, header.packet_id, status)};
+    const auto elapsed{timing::Now() - sending};
+    portENTER_CRITICAL(&stats_lock);
+    receiver::RecordReply(stats, outcome, elapsed);
+    portEXIT_CRITICAL(&stats_lock);
   }};
   if (header.group_id != protocol::kNoGroup) {
     reply(CommandId::ResponseUnsupported);
@@ -214,7 +248,7 @@ void HandlePrepare(
     return;
   }
   cue_controller = packet.source;
-  reply(CommandId::ResponseOk);
+  reply(CommandId::ResponseOk, result);
 }
 
 void HandleGo(
@@ -276,7 +310,7 @@ void ProcessReceivedPacket(const Reception& reception) {
       break;
 
     case CommandId::AddressedPrepare:
-      HandlePrepare(packet, *header, payload);
+      HandlePrepare(reception, *header, payload);
       break;
 
     case CommandId::Go:
@@ -330,6 +364,13 @@ void ApplicationTask(void*) {
 }
 
 }  // namespace
+
+receiver::PrepareStats GetPrepareStats() noexcept {
+  portENTER_CRITICAL(&stats_lock);
+  const auto snapshot{stats};
+  portEXIT_CRITICAL(&stats_lock);
+  return snapshot;
+}
 
 esp_err_t Start() {
   const auto result{groups::storage::Load()};
