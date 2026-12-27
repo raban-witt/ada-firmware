@@ -26,7 +26,8 @@ enum class CommandId : std::uint8_t {
   // Retired fixed layouts: 0x10-0x12 and 0x20.
   LightUpdate = 0x13,
   Go = 0x21,
-  Prepare = 0x22,
+  Prepare = 0x22,  // Retired unicast envelope. Never dispatch as 0x23.
+  AddressedPrepare = 0x23,
   ResponseOk = 0xF0,
   ResponseUnsupported = 0xF1,
   ResponseInvalidPayload = 0xF2,

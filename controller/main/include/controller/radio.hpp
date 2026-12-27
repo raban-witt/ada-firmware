@@ -13,6 +13,7 @@
 
 #include "controller/direct.hpp"
 #include "controller/reply.hpp"
+#include "espnow/addressed_prepare.hpp"
 #include "espnow/types.hpp"
 #include "protocol/get.hpp"
 #include "protocol/go.hpp"
@@ -80,10 +81,10 @@ class Radio {
   [[nodiscard]] static SendResult Send(
     const espnow::MacAddress& address, const protocol::Prepare& prepare
   ) {
-    if (const auto peer{EnsurePeer(address)}; !peer) {
-      return std::unexpected{peer.error()};
+    if (!IsOperational() || !espnow::IsUnicast(address)) {
+      return std::unexpected{SendError::Fault};
     }
-    return Transmit(address, prepare);
+    return Transmit(espnow::kBroadcastMac, espnow::AddressedPrepare{address, prepare});
   }
 
   [[nodiscard]] static std::expected<void, SendError> BroadcastGo(

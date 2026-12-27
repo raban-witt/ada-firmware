@@ -97,6 +97,17 @@ addresses with real MACs from `ping` or `ping all`. Remove unused entries.
 Discovery reports up to eight replies. It cancels the previous cue.
 An explicit Prepare does not require discovery or change manual selection.
 
+The USB payload stays unchanged. On the radio, each entry uses broadcast
+command 0x23 with group 0, the six target MAC bytes, then the existing
+CueKey and Update. Only the target replies by unicast. A successful send
+callback alone never confirms a Prepare. Each attempt gets a new packet ID.
+The controller waits up to 50 ms for its ACK after a successful send and
+makes at most three attempts per entry. GO may interrupt this wait.
+
+Update both endpoints together. Older receivers ignore 0x23 and current
+receivers ignore the retired 0x22. A successful ping does not prove that
+Prepare is compatible.
+
 Run `prepare FILE.json`, then `status` until ready. Check the key and counts
 before issuing `go`. Preparation alone does not change the light. An early
 GO ends preparation, so receivers not yet prepared can miss the cue.
@@ -146,7 +157,7 @@ completion. The optional CSV must be a new file.
 Each 31-byte event contains uint8 operation (0 add, 1 remove, 2 send),
 uint8 outcome (0 OK, 1 API rejection, 2 callback failure, 3 timeout),
 uint8 radio command and uint16 packet ID (both zero for peer operations),
-six MAC bytes and five uint32 microsecond values in order.
+six physical destination MAC bytes and five uint32 microsecond values in order.
 
 | Field | Interval |
 |---|---|
@@ -161,3 +172,9 @@ computes total as API + wait + post, and resume as API + wait − callback
 when available. Callback time overlaps the other intervals and may precede
 API return. Send success reports the driver result. Prepare ACKs, internal
 MAC retry counts and optical latency are outside this measurement.
+
+With addressed Prepare, expect FF:FF:FF:FF:FF:FF and command 35 (0x23)
+for every send. Even absent targets can show a successful broadcast.
+Compare the send timings with the final cue status. With one reachable
+target and five absent, expect one ready and five unconfirmed, usually
+16 sends, with no peer changes for Prepare.

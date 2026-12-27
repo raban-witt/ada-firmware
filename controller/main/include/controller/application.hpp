@@ -27,7 +27,7 @@ class Application {
   void Run() {
     std::array<std::uint8_t, 64> bytes{};
     while (true) {
-      // USB wakes us immediately. Only poll while a unicast is outstanding.
+      // USB wakes us immediately. Only poll while preparing a cue.
       const bool pending{cue_.state() == CueState::Preparing};
       if (pending) {
         PollCue();

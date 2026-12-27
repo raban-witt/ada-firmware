@@ -11,6 +11,7 @@
 
 #include "controller/application.hpp"
 #include "controller/radio.hpp"
+#include "espnow/addressed_prepare.hpp"
 #include "espnow/types.hpp"
 #include "tests.hpp"
 
@@ -32,6 +33,64 @@ constexpr auto kPrepare{[] {
   prepare.update.Set(light::Parameter::Red, {.red = 42});
   return prepare;
 }()};
+
+using espnow::AddressedPrepare;
+static_assert(protocol::Command<AddressedPrepare>);
+static_assert(protocol::kMaxPacketLength<AddressedPrepare> <= espnow::kMaxPayloadSize);
+
+void TestAddressedPrepareWireFormat() {
+  constexpr AddressedPrepare command{kPeer, kPrepare};
+  constexpr std::array<std::uint8_t, 22> expected{
+    0x34, 0x12, 0, 0x23, 2, 2, 3, 4, 5, 6,
+    17, 0, 0, 0, 1, 0, 0, 0, 1, 0, 42, 0
+  };
+  std::array<std::uint8_t, protocol::kMaxPacketLength<AddressedPrepare>> bytes{};
+  const auto size{protocol::EncodePacket(bytes, 0x1234, 0, command)};
+  TEST_ASSERT_EQUAL_UINT32(expected.size(), size);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(expected.data(), bytes.data(), size);
+  const auto payload{std::span{expected}.subspan<protocol::kHeaderLength>()};
+  TEST_ASSERT_TRUE(AddressedPrepare::Decode(payload) == command);
+}
+
+void TestOnlyAddressedReceiverMayReply() {
+  using espnow::kBroadcastMac;
+  // A complete target with a missing body permits only that target to NACK.
+  TEST_ASSERT_TRUE(AddressedPrepare::IsFor(kBroadcastMac, kPeer, kPeer));
+  TEST_ASSERT_FALSE(AddressedPrepare::Decode(kPeer));
+  TEST_ASSERT_FALSE(AddressedPrepare::IsFor(kBroadcastMac, kPeer, kOther));
+  TEST_ASSERT_FALSE(AddressedPrepare::IsFor(kPeer, kPeer, kPeer));
+  TEST_ASSERT_FALSE(AddressedPrepare::IsFor(kBroadcastMac, kBroadcastMac, kPeer));
+  TEST_ASSERT_FALSE(AddressedPrepare::IsFor(kBroadcastMac, std::span{kPeer}.first(5), kPeer));
+}
+
+void TestAddressedPrepareRejectsInvalidTargets() {
+  std::array<std::uint8_t, AddressedPrepare::kMaxPayloadLength> bytes{};
+  const AddressedPrepare valid{kPeer, kPrepare};
+  const auto size{valid.Encode(bytes)};
+  TEST_ASSERT_TRUE(size > 0);
+  constexpr espnow::MacAddress multicast{1, 2, 3, 4, 5, 6};
+  for (const auto& target : {espnow::MacAddress{}, multicast, espnow::kBroadcastMac}) {
+    const AddressedPrepare invalid{target, kPrepare};
+    TEST_ASSERT_EQUAL_UINT32(0, invalid.Encode(bytes));
+    std::ranges::copy(target, bytes.begin());
+    TEST_ASSERT_FALSE(AddressedPrepare::Decode(std::span{bytes}.first(size)));
+  }
+}
+
+void TestAddressedPrepareBounds() {
+  std::array<std::uint8_t, AddressedPrepare::kMaxPayloadLength> bytes{};
+  const AddressedPrepare command{kPeer, kPrepare};
+  const auto size{command.Encode(bytes)};
+  TEST_ASSERT_TRUE(size > 0);
+  for (std::size_t n{}; n < size; ++n) {
+    auto part{std::span{bytes}.first(n)};
+    TEST_ASSERT_FALSE(AddressedPrepare::Decode(part));
+    TEST_ASSERT_EQUAL_UINT32(0, command.Encode(part));
+  }
+  TEST_ASSERT_FALSE(AddressedPrepare::Decode(std::span{bytes}.first(size + 1)));
+  const AddressedPrepare invalid{kPeer, {}};
+  TEST_ASSERT_EQUAL_UINT32(0, invalid.Encode(bytes));
+}
 
 // Each test gets its own static transport and Radio specialization.
 template <typename Scenario>
@@ -117,21 +176,26 @@ struct FakeTransport {
       return std::unexpected{SendError::Fault};
     }
     const auto payload{data.subspan(protocol::kHeaderLength)};
+    auto source{kPeer};
     switch (header->command_id) {
       case CommandId::Ping:
         if (address != espnow::kBroadcastMac || !payload.empty()) {
           return std::unexpected{SendError::Fault};
         }
         break;
-      case CommandId::Prepare: {
-        const auto prepare{protocol::Prepare::Decode(payload)};
+      case CommandId::AddressedPrepare: {
+        const auto command{espnow::AddressedPrepare::Decode(payload)};
+        if (address != espnow::kBroadcastMac || !command) {
+          return std::unexpected{SendError::Fault};
+        }
+        source = command->target;
         auto expected{kPrepare};
         if (multi) {
-          if (sends > 2 || address != (sends == 1 ? kPeer : kOther)) {
+          if (sends > 2 || source != (sends == 1 ? kPeer : kOther)) {
             return std::unexpected{SendError::Fault};
           }
           expected.update = {};
-          if (address == kPeer) {
+          if (source == kPeer) {
             expected.update.Set(light::Parameter::Red, {.red = 42});
           } else {
             expected.update.To(
@@ -139,7 +203,7 @@ struct FakeTransport {
             );
           }
         }
-        if (address == espnow::kBroadcastMac || prepare != expected) {
+        if (command->prepare != expected) {
           return std::unexpected{SendError::Fault};
         }
         break;
@@ -175,15 +239,14 @@ struct FakeTransport {
     if (const auto error{std::exchange(next_error, std::nullopt)}) {
       return std::unexpected{*error};
     }
-    if (header->command_id == CommandId::Prepare && drop_prepare) {
+    if (header->command_id == CommandId::AddressedPrepare && drop_prepare) {
       drop_prepare = false;
       return {};
     }
-    if (header->command_id == CommandId::Prepare && deferred_status) {
-      deferred_reply = Reply{address, header->packet_id, *deferred_status, {}};
+    if (header->command_id == CommandId::AddressedPrepare && deferred_status) {
+      deferred_reply = Reply{source, header->packet_id, *deferred_status, {}};
     } else if (header->command_id == CommandId::Ping ||
-               header->command_id == CommandId::Prepare) {
-      const auto source{header->command_id == CommandId::Ping ? kPeer : address};
+               header->command_id == CommandId::AddressedPrepare) {
       reply = Reply{source, header->packet_id, CommandId::ResponseOk, now};
     }
     return {};
@@ -244,20 +307,20 @@ void TestRadioSendsOnlyEncodedBytes() {
   TEST_ASSERT_EQUAL_UINT32(2, Transport::sends);
 }
 
-void TestExplicitPrepareReusesPeerWithoutDiscovery() {
+void TestPrepareNeedsNoUnicastPeer() {
   using Transport = FakeTransport<struct Reuse>;
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
   const auto first{Link::Send(kPeer, kPrepare)};
   const auto second{Link::Send(kPeer, kPrepare)};
   TEST_ASSERT_TRUE(first && second && *first != *second);
-  TEST_ASSERT_EQUAL_UINT32(1, Transport::adds);
+  TEST_ASSERT_EQUAL_UINT32(0, Transport::adds);
   TEST_ASSERT_EQUAL_UINT32(0, Transport::removals);
   TEST_ASSERT_TRUE(Link::BroadcastGo(kKey).has_value());
   TEST_ASSERT_EQUAL_UINT32(2, Transport::broadcasts);
 }
 
-void TestPrepareSwitchesPeerAndReplySource() {
+void TestPrepareChangesAckSourceWithoutSwitchingPeers() {
   using Transport = FakeTransport<struct Switch>;
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
@@ -267,11 +330,11 @@ void TestPrepareSwitchesPeerAndReplySource() {
   Reply reply{};
   TEST_ASSERT_TRUE(Link::Receive(reply));
   TEST_ASSERT_TRUE(reply.source == kOther && reply.packet_id == *id);
-  TEST_ASSERT_EQUAL_UINT32(2, Transport::adds);
-  TEST_ASSERT_EQUAL_UINT32(1, Transport::removals);
+  TEST_ASSERT_EQUAL_UINT32(0, Transport::adds);
+  TEST_ASSERT_EQUAL_UINT32(0, Transport::removals);
 }
 
-void TestDirectSwitchesPeerAfterPrepare() {
+void TestDirectAddsPeerAfterPrepare() {
   using Transport = FakeTransport<struct Manual>;
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
@@ -280,16 +343,17 @@ void TestDirectSwitchesPeerAfterPrepare() {
   TEST_ASSERT_TRUE(Link::Send(kOther, kPrepare).has_value());
   TEST_ASSERT_TRUE(Link::Send(Direct{kPeer, 0, kPrepare.update}).has_value());
   TEST_ASSERT_TRUE(Transport::last_destination == kPeer);
-  TEST_ASSERT_EQUAL_UINT32(2, Transport::adds);
-  TEST_ASSERT_EQUAL_UINT32(1, Transport::removals);
+  TEST_ASSERT_EQUAL_UINT32(1, Transport::adds);
+  TEST_ASSERT_EQUAL_UINT32(0, Transport::removals);
 }
 
 void TestBroadcastsPreserveUnicastPeer() {
   using Transport = FakeTransport<struct Broadcast>;
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
-  TEST_ASSERT_TRUE(Link::Send(kOther, kPrepare).has_value());
+  TEST_ASSERT_TRUE(Link::Send(Direct{kOther, 0, kPrepare.update}).has_value());
   TEST_ASSERT_TRUE(Link::Discover(Target::All).has_value());
+  TEST_ASSERT_TRUE(Link::Send(kPeer, kPrepare).has_value());
   for (std::uint8_t group : {0, 1, 255}) {
     const Direct direct{espnow::kBroadcastMac, group, kPrepare.update};
     TEST_ASSERT_TRUE(Link::Send(direct).has_value());
@@ -297,7 +361,7 @@ void TestBroadcastsPreserveUnicastPeer() {
   }
   TEST_ASSERT_TRUE(Transport::last_destination == espnow::kBroadcastMac);
   TEST_ASSERT_TRUE(Link::BroadcastGo(kKey).has_value());
-  TEST_ASSERT_TRUE(Link::Send(kOther, kPrepare).has_value());
+  TEST_ASSERT_TRUE(Link::Send(Direct{kOther, 0, kPrepare.update}).has_value());
   TEST_ASSERT_EQUAL_UINT32(1, Transport::adds);
   TEST_ASSERT_EQUAL_UINT32(0, Transport::removals);
 }
@@ -306,7 +370,7 @@ void TestInvalidPrepareTargetPreservesPeer() {
   using Transport = FakeTransport<struct InvalidAddress>;
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
-  TEST_ASSERT_TRUE(Link::Send(kPeer, kPrepare).has_value());
+  TEST_ASSERT_TRUE(Link::Send(Direct{kPeer, 0, kPrepare.update}).has_value());
   constexpr espnow::MacAddress multicast{1, 2, 3, 4, 5, 6};
   for (const auto& address : {espnow::MacAddress{}, multicast,
                               espnow::kBroadcastMac}) {
@@ -314,21 +378,21 @@ void TestInvalidPrepareTargetPreservesPeer() {
   }
   TEST_ASSERT_EQUAL_UINT32(1, Transport::sends);
   TEST_ASSERT_EQUAL_UINT32(0, Transport::removals);
-  TEST_ASSERT_TRUE(Link::Send(kPeer, kPrepare).has_value());
+  TEST_ASSERT_TRUE(Link::Send(Direct{kPeer, 0, kPrepare.update}).has_value());
 }
 
 void TestFailedAddLeavesSlotEmptyForRetry() {
   using Transport = FakeTransport<struct FailedAdd>;
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
-  TEST_ASSERT_TRUE(Link::Send(kPeer, kPrepare).has_value());
+  TEST_ASSERT_TRUE(Link::Send(Direct{kPeer, 0, kPrepare.update}).has_value());
   Transport::fail_add = true;
-  const auto result{Link::Send(kOther, kPrepare)};
+  const auto result{Link::Send(Direct{kOther, 0, kPrepare.update})};
   TEST_ASSERT_TRUE(!result && result.error() == SendError::Retryable);
   TEST_ASSERT_FALSE(Transport::active.has_value());
   TEST_ASSERT_EQUAL_UINT32(1, Transport::sends);
   Transport::fail_add = false;
-  TEST_ASSERT_TRUE(Link::Send(kOther, kPrepare).has_value());
+  TEST_ASSERT_TRUE(Link::Send(Direct{kOther, 0, kPrepare.update}).has_value());
   TEST_ASSERT_EQUAL_UINT32(3, Transport::adds);
   TEST_ASSERT_EQUAL_UINT32(1, Transport::removals);
 }
@@ -337,11 +401,11 @@ void TestFailedRemovalStopsRadio() {
   using Transport = FakeTransport<struct FailedRemoval>;
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
-  TEST_ASSERT_TRUE(Link::Send(kPeer, kPrepare).has_value());
+  TEST_ASSERT_TRUE(Link::Send(Direct{kPeer, 0, kPrepare.update}).has_value());
   Transport::fail_remove = true;
-  const auto result{Link::Send(kOther, kPrepare)};
+  const auto result{Link::Send(Direct{kOther, 0, kPrepare.update})};
   TEST_ASSERT_TRUE(!result && result.error() == SendError::Fault);
-  TEST_ASSERT_FALSE(Link::Send(kPeer, kPrepare).has_value());
+  TEST_ASSERT_FALSE(Link::Send(Direct{kPeer, 0, kPrepare.update}).has_value());
   TEST_ASSERT_FALSE(Link::BroadcastGo(kKey).has_value());
   TEST_ASSERT_FALSE(Link::Discover(Target::Single).has_value());
   TEST_ASSERT_EQUAL_UINT32(1, Transport::adds);
@@ -562,7 +626,7 @@ void TestMultiPrepareAndInvalidReplacement() {
     {Command::Go, Status::Ok, kGoKey},
     {Command::Status, Status::Idle},
   });
-  TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::adds);
+  TEST_ASSERT_EQUAL_UINT32(0, Policy::Transport::adds);
   TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::broadcasts);
   TEST_ASSERT_EQUAL_UINT32(4, Policy::Transport::sends);
 }
@@ -579,7 +643,7 @@ void TestDirectDuringPrepareKeepsAckAndKey() {
     {Command::Direct, Status::Ok, kDirect},
   });
   TEST_ASSERT_EQUAL_UINT32(6, Policy::Transport::sends);
-  TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::adds);
+  TEST_ASSERT_EQUAL_UINT32(1, Policy::Transport::adds);
 }
 
 void TestFailedDirectDoesNotRetryOrCancelCue() {
@@ -595,7 +659,7 @@ void TestFailedDirectDoesNotRetryOrCancelCue() {
   TEST_ASSERT_EQUAL_UINT32(4, Policy::Transport::sends);
 }
 
-void TestPrepareRetryRestoresPeerAfterDirect() {
+void TestPrepareRetryPreservesDirectPeer() {
   using Transport = FakeTransport<struct Restore>;
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
@@ -619,8 +683,10 @@ void TestPrepareRetryRestoresPeerAfterDirect() {
   TEST_ASSERT_TRUE(Link::Receive(ack));
   cue.HandleReply(ack);
   TEST_ASSERT_TRUE(cue.state() == controller::CueState::Ready);
-  TEST_ASSERT_TRUE(Transport::last_destination == kPeer);
-  TEST_ASSERT_EQUAL_UINT32(3, Transport::adds);
+  TEST_ASSERT_TRUE(Transport::last_destination == espnow::kBroadcastMac);
+  TEST_ASSERT_TRUE(Transport::active == kOther);
+  TEST_ASSERT_EQUAL_UINT32(1, Transport::adds);
+  TEST_ASSERT_EQUAL_UINT32(0, Transport::removals);
   TEST_ASSERT_EQUAL_UINT32(2, cue.attempts());
 }
 
@@ -672,13 +738,17 @@ void TestMalformedRequestsHaveNoEffect() {
 
 int RunControllerRadioTests() {
   UNITY_BEGIN();
+  RUN_TEST(TestAddressedPrepareWireFormat);
+  RUN_TEST(TestOnlyAddressedReceiverMayReply);
+  RUN_TEST(TestAddressedPrepareRejectsInvalidTargets);
+  RUN_TEST(TestAddressedPrepareBounds);
   RUN_TEST(TestRadioRequiresInitialization);
   RUN_TEST(TestRadioFailureConsumesAttempt);
   RUN_TEST(TestDiscoveryReportsAddressWithoutAddingPeer);
   RUN_TEST(TestRadioSendsOnlyEncodedBytes);
-  RUN_TEST(TestExplicitPrepareReusesPeerWithoutDiscovery);
-  RUN_TEST(TestPrepareSwitchesPeerAndReplySource);
-  RUN_TEST(TestDirectSwitchesPeerAfterPrepare);
+  RUN_TEST(TestPrepareNeedsNoUnicastPeer);
+  RUN_TEST(TestPrepareChangesAckSourceWithoutSwitchingPeers);
+  RUN_TEST(TestDirectAddsPeerAfterPrepare);
   RUN_TEST(TestBroadcastsPreserveUnicastPeer);
   RUN_TEST(TestInvalidPrepareTargetPreservesPeer);
   RUN_TEST(TestFailedAddLeavesSlotEmptyForRetry);
@@ -694,7 +764,7 @@ int RunControllerRadioTests() {
   RUN_TEST(TestMultiPrepareAndInvalidReplacement);
   RUN_TEST(TestDirectDuringPrepareKeepsAckAndKey);
   RUN_TEST(TestFailedDirectDoesNotRetryOrCancelCue);
-  RUN_TEST(TestPrepareRetryRestoresPeerAfterDirect);
+  RUN_TEST(TestPrepareRetryPreservesDirectPeer);
   RUN_TEST(TestDirectPayloadValidation);
   RUN_TEST(TestMalformedRequestsHaveNoEffect);
   return UNITY_END();

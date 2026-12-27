@@ -12,12 +12,14 @@
 #include <esp_log.h>
 #include <esp_netif.h>
 #include <esp_now.h>
+#include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
 
 #include "cue_slot.hpp"
 #include "espnow.hpp"
+#include "espnow/addressed_prepare.hpp"
 #include "groups/membership.hpp"
 #include "groups/storage.hpp"
 #include "output.hpp"
@@ -35,6 +37,13 @@ struct Reception {
   timing::LocalTime received_at;
 };
 
+#if defined(ADA_RECEIVER_ATHOM)
+constexpr auto kInterface{WIFI_IF_AP};
+#else
+constexpr auto kInterface{WIFI_IF_STA};
+#endif
+
+espnow::MacAddress local_address{};
 groups::Membership membership;
 
 esp_raii::Queue<Reception, 8> rx_queue;
@@ -54,20 +63,26 @@ void HandleReceivedPacket(
     return;
   }
 
-  const auto group_id{protocol::ExtractGroupId(
-    std::span<const std::uint8_t, protocol::kHeaderLength>{
-      data,
-      protocol::kHeaderLength
-    }
+  const auto header{protocol::DecodeHeader(
+    protocol::HeaderView{data, protocol::kHeaderLength}
   )};
-
-  if (group_id != protocol::kNoGroup && !membership.Contains(group_id)) {
+  if (!header || (header->group_id != protocol::kNoGroup &&
+                  !membership.Contains(header->group_id))) {
     return;
   }
 
   Reception reception{.packet = {}, .received_at = received_at};
 
   if (!espnow::CopyReceivedPacket(info, data, len, reception.packet)) {
+    return;
+  }
+
+  const auto& packet{reception.packet};
+  if (header->command_id == protocol::CommandId::AddressedPrepare &&
+      !espnow::AddressedPrepare::IsFor(
+        packet.destination, packet.payload().subspan<protocol::kHeaderLength>(),
+        local_address
+      )) {
     return;
   }
 
@@ -118,11 +133,7 @@ void SendResponse(
   if (!esp_now_is_peer_exist(source.data())) {
     esp_now_peer_info_t peer{};
     peer.channel = 0;
-#if defined(ADA_RECEIVER_ATHOM)
-    peer.ifidx = WIFI_IF_AP;
-#else
-    peer.ifidx = WIFI_IF_STA;
-#endif
+    peer.ifidx = kInterface;
     peer.encrypt = false;
 
     std::ranges::copy(source, peer.peer_addr);
@@ -177,11 +188,7 @@ void HandlePrepare(
   espnow::PayloadView payload
 ) {
   using protocol::CommandId;
-  // Never send a burst of responses to a broadcast or multicast Prepare.
-  if ((packet.destination.front() & 1u) != 0) {
-    return;
-  }
-
+  // HandleReceivedPacket already checked the broadcast and target MAC.
   const auto reply{[&packet, &header](CommandId status) {
     SendResponse(packet.source, header.packet_id, status);
   }};
@@ -190,7 +197,7 @@ void HandlePrepare(
     return;
   }
 
-  const auto command{protocol::Prepare::Decode(payload)};
+  const auto command{espnow::AddressedPrepare::Decode(payload)};
   if (!command) {
     reply(CommandId::ResponseInvalidPayload);
     return;
@@ -200,7 +207,8 @@ void HandlePrepare(
     return;
   }
 
-  const auto result{cue_slot.Prepare(command->key, command->update)};
+  const auto& prepare{command->prepare};
+  const auto result{cue_slot.Prepare(prepare.key, prepare.update)};
   if (result == receiver::PrepareResult::Conflict) {
     reply(CommandId::ResponseConflict);
     return;
@@ -267,7 +275,7 @@ void ProcessReceivedPacket(const Reception& reception) {
       HandleOutputCommand(reception, id, payload);
       break;
 
-    case CommandId::Prepare:
+    case CommandId::AddressedPrepare:
       HandlePrepare(packet, *header, payload);
       break;
 
@@ -342,6 +350,9 @@ esp_err_t Start() {
   ESP_RETURN_ON_ERROR(espnow::InitEspNow(), kTag, "ESP-NOW setup failed");
 #endif
 
+  ESP_RETURN_ON_ERROR(
+    esp_wifi_get_mac(kInterface, local_address.data()), kTag, "Cannot read receiver MAC"
+  );
   ESP_RETURN_ON_ERROR(rx_queue.Init(), kTag, "RX queue init failed");
 
   ESP_RETURN_ON_ERROR(
