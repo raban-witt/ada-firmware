@@ -28,6 +28,7 @@ namespace tests {
 [[nodiscard]] int RunAthomSequenceTests();
 [[nodiscard]] int RunAthomSessionTests();
 [[nodiscard]] int RunAthomCommandTests();
+[[nodiscard]] int RunControllerPreparationTests();
 [[nodiscard]] int RunControllerCueTests();
 [[nodiscard]] int RunControllerRadioTests();
 [[nodiscard]] int RunSerialTests();

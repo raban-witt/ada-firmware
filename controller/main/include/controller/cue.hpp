@@ -1,47 +1,39 @@
 #pragma once
 
-#include <chrono>
 #include <limits>
 #include <optional>
 
+#include "controller/preparation.hpp"
 #include "controller/reply.hpp"
 #include "espnow/types.hpp"
+#include "light/update.hpp"
 #include "protocol/prepare.hpp"
 #include "timing/time.hpp"
 
 namespace controller {
 
-enum class CueState {
-  Idle,
-  Preparing,
-  Ready,
-  Unconfirmed,
-  Failed
-};
+// For one receiver, the cue has the state of its preparation.
+using CueState = PreparationState;
 
 class Cue {
  public:
-  static constexpr unsigned kMaxAttempts{3};
-  static constexpr auto kAckTimeout{std::chrono::milliseconds{50}};
-
   explicit constexpr Cue(protocol::SessionId session)
     : prepare_{{session, 0}, {}} {}
 
   [[nodiscard]] CueState state() const noexcept {
-    return state_;
+    return preparation_.state();
   }
 
-  [[nodiscard]] unsigned attempts() const noexcept { return attempts_; }
+  [[nodiscard]] unsigned attempts() const noexcept {
+    return preparation_.attempts();
+  }
 
   [[nodiscard]] std::optional<timing::Duration> latency() const noexcept {
-    if (state_ != CueState::Ready) {
-      return std::nullopt;
-    }
-    return latency_;
+    return preparation_.latency();
   }
 
   [[nodiscard]] const espnow::MacAddress& target() const noexcept {
-    return target_;
+    return preparation_.target();
   }
 
   [[nodiscard]] const protocol::Prepare& prepare() const noexcept {
@@ -52,65 +44,37 @@ class Cue {
     espnow::MacAddress target, const light::Update& update
   ) noexcept {
     auto& key{prepare_.key};
-    if (state_ == CueState::Preparing || !key.session_id ||
+    if (state() == CueState::Preparing || !key.session_id ||
         key.cue_id == std::numeric_limits<protocol::CueId>::max() ||
         !light::IsValidMask(update.mask())) {
       return false;
     }
     ++key.cue_id;
     prepare_.update = update;
-    target_ = target;
-    attempts_ = 0;
-    pending_packet_id_.reset();
-    state_ = CueState::Preparing;
+    preparation_ = Preparation{target};
     return true;
   }
 
-  // The radio serializes sends. ACKs arriving during TX are queued.
+  [[nodiscard]] bool TryStartAttempt(timing::LocalTime now) noexcept {
+    return preparation_.TryStartAttempt(now);
+  }
+
   void Sent(protocol::PacketId id, timing::LocalTime now) noexcept {
-    pending_packet_id_ = id;
-    deadline_ = now + kAckTimeout;
+    preparation_.Sent(id, now);
   }
 
   void HandleReply(const Reply& reply) noexcept {
-    if (state_ != CueState::Preparing || reply.source != target_ ||
-        pending_packet_id_ != reply.packet_id ||
-        reply.received_at < first_attempt_ || reply.received_at >= deadline_ ||
-        !protocol::IsResponse(reply.status)) {
-      return;
-    }
-    if (reply.status != protocol::CommandId::ResponseOk) {
-      state_ = CueState::Failed;
-      return;
-    }
-    latency_ = reply.received_at - first_attempt_;
-    state_ = CueState::Ready;
+    preparation_.HandleReply(reply);
   }
 
-  // Count each send request, including immediate local failures.
-  [[nodiscard]] bool TryStartAttempt(timing::LocalTime now) noexcept {
-    if (state_ != CueState::Preparing || (pending_packet_id_ && now < deadline_)) {
-      return false;
-    }
-    pending_packet_id_.reset();
-    if (attempts_ >= kMaxAttempts) {
-      state_ = CueState::Unconfirmed;
-      return false;
-    }
-    if (attempts_ == 0) {
-      first_attempt_ = now;
-    }
-    ++attempts_;
-    return true;
-  }
+  void Fail() noexcept { preparation_.Fail(); }
 
-  void Fail() noexcept { state_ = CueState::Failed; }
-  void Cancel() noexcept { state_ = CueState::Idle; }
+  void Cancel() noexcept { preparation_ = {}; }
 
   // Consume before transmission. An ambiguous send must never rearm a GO.
   [[nodiscard]] bool TakeGo(protocol::CueKey key) noexcept {
-    if (key != prepare_.key || state_ == CueState::Idle ||
-        state_ == CueState::Failed) {
+    if (key != prepare_.key || state() == CueState::Idle ||
+        state() == CueState::Failed) {
       return false;
     }
     Cancel();
@@ -119,13 +83,7 @@ class Cue {
 
  private:
   protocol::Prepare prepare_;
-  espnow::MacAddress target_{};
-  CueState state_{CueState::Idle};
-  unsigned attempts_{};
-  std::optional<protocol::PacketId> pending_packet_id_;
-  timing::LocalTime first_attempt_{};
-  timing::LocalTime deadline_{};
-  timing::Duration latency_{};
+  Preparation preparation_;
 };
 
 }  // namespace controller

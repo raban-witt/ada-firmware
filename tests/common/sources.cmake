@@ -3,6 +3,7 @@ set(ADA_TEST_INCLUDE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 set(ADA_TEST_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/tests.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../controller/test/test_preparation.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../../controller/test/test_cue.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../../controller/test/test_radio.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/../../controller/test/test_serial.cpp"

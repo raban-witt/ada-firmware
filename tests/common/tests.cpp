@@ -35,6 +35,7 @@ int RunAll() {
   failures += RunAthomSequenceTests();
   failures += RunAthomSessionTests();
   failures += RunAthomCommandTests();
+  failures += RunControllerPreparationTests();
   failures += RunControllerCueTests();
   failures += RunControllerRadioTests();
   failures += RunSerialTests();
