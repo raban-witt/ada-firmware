@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -8,12 +10,10 @@
 #include "light/state.hpp"
 #include "athom/output.hpp"
 #include "protocol/get.hpp"
-#include "protocol/set.hpp"
 
 namespace probe {
 
 inline constexpr protocol::PacketId kPingId{0xABCD};
-inline constexpr protocol::PacketId kSetId{0xABCE};
 inline constexpr light::Intensity kLevel{256};
 
 [[nodiscard]] constexpr std::optional<light::State>
@@ -60,14 +60,11 @@ Decode(std::span<const std::uint8_t> bytes) noexcept {
     return Event::Ping;
   }
 
-  // Recognize only the current S3 smoke test. Never output the payload.
-  constexpr protocol::LightSet kTest{
-    .mask = light::Parameter::All,
-    .state = {.red = 65535, .brightness = 8192},
+  // Legacy factory probe only. Never apply values from the packet.
+  constexpr std::array<std::uint8_t, 17> kRed{
+    0xCE, 0xAB, 0, 0x10, 0x3F, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0xB8, 0x0B, 0, 0x20
   };
-  if (header->command_id == protocol::CommandId::LightSet &&
-      header->packet_id == kSetId &&
-      protocol::LightSet::Decode(data) == kTest) {
+  if (std::ranges::equal(bytes, kRed)) {
     return Event::Red;
   }
   return Event::Ignore;

@@ -8,7 +8,6 @@
 #include <expected>
 #include <optional>
 #include <span>
-#include <variant>
 
 #include <esp_err.h>
 
@@ -16,7 +15,7 @@
 #include "espnow/types.hpp"
 #include "protocol/get.hpp"
 #include "protocol/go.hpp"
-#include "protocol/light_command.hpp"
+#include "protocol/light_update.hpp"
 #include "protocol/packet.hpp"
 #include "protocol/prepare.hpp"
 
@@ -115,7 +114,7 @@ class Radio {
   }
 
   [[nodiscard]] static bool Send(
-    Target target, const protocol::LightCommand& command
+    Target target, const light::Update& update
   ) {
     if (!HasTarget(target)) {
       return false;
@@ -126,12 +125,7 @@ class Radio {
     const auto& address{
       target == Target::All ? espnow::kBroadcastMac : selected_peer_
     };
-    return std::visit(
-      [&address](const auto& value) {
-        return Transmit(address, value).has_value();
-      },
-      command
-    );
+    return Transmit(address, protocol::LightUpdate{update}).has_value();
   }
 
   [[nodiscard]] static std::optional<Discovery> Discover(Target target) {
@@ -224,13 +218,16 @@ class Radio {
   [[nodiscard]] static SendResult Transmit(
     const espnow::MacAddress& address, const T& command
   ) {
-    static_assert(protocol::kPacketLength<T> <= espnow::kMaxPayloadSize);
+    static_assert(protocol::kMaxPacketLength<T> <= espnow::kMaxPayloadSize);
 
     const auto id{++last_packet_id_};
-    std::array<std::uint8_t, protocol::kPacketLength<T>> packet{};
+    std::array<std::uint8_t, protocol::kMaxPacketLength<T>> packet{};
     const auto size{
       protocol::EncodePacket(packet, id, protocol::kNoGroup, command)
     };
+    if (size == 0) {
+      return std::unexpected{SendError::Fault};
+    }
     const auto result{Transport::Send(address, std::span{packet}.first(size))};
     if (!result) {
       if (result.error() == SendError::Fault) {

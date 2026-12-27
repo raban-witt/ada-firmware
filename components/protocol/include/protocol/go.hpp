@@ -12,20 +12,24 @@ namespace protocol {
 
 struct Go {
   static constexpr auto kCommandId{CommandId::Go};
-  static constexpr std::size_t kPayloadLength{CueKey::kLength};
+  static constexpr std::size_t kMaxPayloadLength{CueKey::kLength};
 
   CueKey key{};
 
-  constexpr void Encode(
-    std::span<std::uint8_t, kPayloadLength> bytes
+  [[nodiscard]] constexpr std::size_t Encode(
+    std::span<std::uint8_t> bytes
   ) const noexcept {
-    EncodeCueKey(bytes, key);
+    if (!IsValid(key) || bytes.size() < CueKey::kLength) {
+      return 0;
+    }
+    EncodeCueKey(bytes.first<CueKey::kLength>(), key);
+    return CueKey::kLength;
   }
 
   [[nodiscard]] static constexpr std::optional<Go> Decode(
     std::span<const std::uint8_t> bytes
   ) noexcept {
-    if (bytes.size() != kPayloadLength) {
+    if (bytes.size() != kMaxPayloadLength) {
       return std::nullopt;
     }
     const auto key{DecodeCueKey(bytes.first<CueKey::kLength>())};

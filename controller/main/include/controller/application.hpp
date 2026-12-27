@@ -9,7 +9,6 @@
 #include "controller/manual.hpp"
 #include "controller/radio.hpp"
 #include "controller/serial.hpp"
-#include "protocol/light_command.hpp"
 #include "timing/time.hpp"
 
 namespace controller {
@@ -95,8 +94,7 @@ class Application {
     if (!Radio::HasTarget(Target::Single)) {
       return "ERR NO_TARGET";
     }
-    constexpr auto kUpdate{protocol::ToUpdate(manual::kFade)};
-    if (!cue_.Begin(Radio::selected_peer(), kUpdate)) {
+    if (!cue_.Begin(Radio::selected_peer(), manual::kFade)) {
       return "ERR SESSION";
     }
     return Status();
@@ -124,7 +122,7 @@ class Application {
       if (step.delay_ms != 0) {
         Policy::DelayMs(step.delay_ms);
       }
-      if (!Radio::Send(target, step.command)) {
+      if (!Radio::Send(target, step.update)) {
         return "ERR SEND";
       }
     }

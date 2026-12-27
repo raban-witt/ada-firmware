@@ -10,7 +10,6 @@
 #include "controller/application.hpp"
 #include "controller/radio.hpp"
 #include "espnow/types.hpp"
-#include "protocol/light_command.hpp"
 #include "tests.hpp"
 
 namespace tests {
@@ -26,7 +25,7 @@ constexpr espnow::MacAddress kPeer{2, 2, 3, 4, 5, 6};
 constexpr espnow::MacAddress kOther{2, 2, 3, 4, 5, 7};
 constexpr protocol::CueKey kKey{17, 1};
 constexpr protocol::Prepare kPrepare{
-  kKey, protocol::ToUpdate(controller::manual::kFade)
+  kKey, controller::manual::kFade
 };
 
 // Each test gets its own static transport and Radio specialization.
@@ -120,7 +119,10 @@ struct FakeTransport {
         }
         break;
       }
-      case CommandId::LightFadeFromTo:
+      case CommandId::LightUpdate:
+        if (!protocol::LightUpdate::Decode(payload)) {
+          return std::unexpected{SendError::Fault};
+        }
         break;
       case CommandId::Go: {
         const auto go{protocol::Go::Decode(payload)};
@@ -194,6 +196,19 @@ void TestDiscoveryReplacesSelection() {
   TEST_ASSERT_FALSE(Link::HasTarget(Target::Single));
   TEST_ASSERT_TRUE(Link::HasTarget(Target::All));
   TEST_ASSERT_FALSE(Link::Send(Target::Single, controller::manual::kFade));
+}
+
+void TestRadioSendsOnlyEncodedBytes() {
+  using Transport = FakeTransport<struct Compact>;
+  using Link = Radio<Transport>;
+  TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
+  TEST_ASSERT_TRUE(Link::Discover(Target::Single).has_value());
+  TEST_ASSERT_FALSE(Link::Send(Target::Single, light::Update{}));
+  TEST_ASSERT_EQUAL_UINT32(1, Transport::sends);
+  light::Update update;
+  update.Set(light::Parameter::Red, {.red = 42});
+  TEST_ASSERT_TRUE(Link::Send(Target::Single, update));
+  TEST_ASSERT_EQUAL_UINT32(2, Transport::sends);
 }
 
 void TestExplicitPrepareReusesPeerWithoutDiscovery() {
@@ -452,6 +467,7 @@ int RunControllerRadioTests() {
   RUN_TEST(TestRadioRequiresInitialization);
   RUN_TEST(TestRadioFailureConsumesAttempt);
   RUN_TEST(TestDiscoveryReplacesSelection);
+  RUN_TEST(TestRadioSendsOnlyEncodedBytes);
   RUN_TEST(TestExplicitPrepareReusesPeerWithoutDiscovery);
   RUN_TEST(TestPrepareSwitchesPeerAndReplySource);
   RUN_TEST(TestManualSelectionSurvivesExplicitPrepare);

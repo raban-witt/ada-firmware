@@ -10,7 +10,6 @@
 #include "controller/preparation.hpp"
 #include "controller/serial.hpp"
 #include "espnow/types.hpp"
-#include "protocol/light_command.hpp"
 #include "tests.hpp"
 
 namespace tests {
@@ -26,7 +25,7 @@ constexpr timing::LocalTime kStart{};
 constexpr auto kDeadline{kStart + Preparation::kAckTimeout};
 constexpr auto kBefore{kDeadline - timing::Duration{1}};
 
-constexpr auto kUpdate{protocol::ToUpdate(controller::manual::kFade)};
+constexpr auto kUpdate{controller::manual::kFade};
 
 // Reuse one buffer off the target test task's stack.
 Cue& NewCue(protocol::SessionId session) {
@@ -48,13 +47,13 @@ void TestPreparedFadeMatchesManualCommand() {
   TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
   TEST_ASSERT_TRUE(cue.target() == kPeer);
   const auto& update{cue.prepare().update};
-  const auto& fade{controller::manual::kFade};
-  TEST_ASSERT_TRUE(update.mask() == fade.mask);
+  TEST_ASSERT_TRUE(update == controller::manual::kFade);
+  TEST_ASSERT_TRUE(update.mask() == light::Parameter::All);
   const auto& red{update.transition(light::Parameter::Red)};
-  TEST_ASSERT_TRUE(red.from == fade.from.red);
-  TEST_ASSERT_TRUE(red.to == fade.to.red);
-  TEST_ASSERT_TRUE(red.duration == fade.duration);
-  TEST_ASSERT_TRUE(red.easing == fade.easing);
+  TEST_ASSERT_TRUE(red.from == 256);
+  TEST_ASSERT_TRUE(red.to == 0);
+  TEST_ASSERT_TRUE(red.duration == 500'000);
+  TEST_ASSERT_TRUE(red.easing == animation::Easing::Linear);
 }
 
 void TestNewExecutionNewKey() {
@@ -197,7 +196,7 @@ void TestCancelKeepsKeySequence() {
 }
 
 constexpr espnow::MacAddress kOther{2, 2, 3, 4, 5, 7};
-constexpr auto kOff{protocol::ToUpdate(controller::manual::kOff)};
+constexpr auto kOff{controller::manual::kOff};
 constexpr std::array kPair{CueEntry{kPeer, kUpdate}, CueEntry{kOther, kOff}};
 
 void TestSharedKeyAndOwnedUpdates() {

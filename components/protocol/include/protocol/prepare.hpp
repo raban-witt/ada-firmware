@@ -7,8 +7,8 @@
 
 #include "light/update.hpp"
 #include "protocol/cue_key.hpp"
-#include "protocol/fixed_light_update.hpp"
 #include "protocol/header.hpp"
+#include "protocol/light_update.hpp"
 
 namespace protocol {
 
@@ -17,23 +17,30 @@ struct Prepare {
   light::Update update{};
 
   static constexpr auto kCommandId{CommandId::Prepare};
-  static constexpr std::size_t kPayloadLength{
-    CueKey::kLength + fixed::kLightUpdateLength
+  static constexpr std::size_t kMaxPayloadLength{
+    CueKey::kLength + kMaxLightUpdateLength
   };
 
   constexpr bool operator==(const Prepare&) const = default;
 
-  constexpr void Encode(
-    std::span<std::uint8_t, kPayloadLength> bytes
+  [[nodiscard]] constexpr std::size_t Encode(
+    std::span<std::uint8_t> bytes
   ) const noexcept {
+    if (!IsValid(key) || bytes.size() < CueKey::kLength) {
+      return 0;
+    }
+    const auto size{EncodeLightUpdate(bytes.subspan(CueKey::kLength), update)};
+    if (size == 0) {
+      return 0;
+    }
     EncodeCueKey(bytes.first<CueKey::kLength>(), key);
-    fixed::EncodeLightUpdate(bytes.last<fixed::kLightUpdateLength>(), update);
+    return CueKey::kLength + size;
   }
 
   [[nodiscard]] static constexpr std::optional<Prepare> Decode(
     std::span<const std::uint8_t> bytes
   ) noexcept {
-    if (bytes.size() != kPayloadLength) {
+    if (bytes.size() < CueKey::kLength) {
       return std::nullopt;
     }
 
@@ -43,15 +50,13 @@ struct Prepare {
       return std::nullopt;
     }
 
-    const auto update{
-      fixed::DecodeLightUpdate(bytes.last<fixed::kLightUpdateLength>())
-    };
+    const auto command{LightUpdate::Decode(bytes.subspan(CueKey::kLength))};
 
-    if (!update) {
+    if (!command) {
       return std::nullopt;
     }
 
-    return Prepare{*key, *update};
+    return Prepare{*key, command->update};
   }
 };
 

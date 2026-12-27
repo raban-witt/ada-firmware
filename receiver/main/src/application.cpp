@@ -143,13 +143,12 @@ void SendResponse(
   }
 }
 
-template <protocol::Command T>
 void HandleOutputCommand(
   const Reception& reception,
   protocol::PacketId id,
   espnow::PayloadView payload
 ) {
-  const auto command{T::Decode(payload)};
+  const auto command{protocol::LightUpdate::Decode(payload)};
 
   if (!command) {
     SendResponse(
@@ -161,7 +160,7 @@ void HandleOutputCommand(
   }
 
   if (!output::Submit({
-        .update = protocol::ToUpdate(*command),
+        .update = command->update,
         .received_at = reception.received_at,
       })) {
     ESP_LOGW(kTag, "Output queue full, dropped update");
@@ -264,16 +263,8 @@ void ProcessReceivedPacket(const Reception& reception) {
       );
       break;
 
-    case CommandId::LightSet:
-      HandleOutputCommand<protocol::LightSet>(reception, id, payload);
-      break;
-
-    case CommandId::LightFadeTo:
-      HandleOutputCommand<protocol::LightFadeTo>(reception, id, payload);
-      break;
-
-    case CommandId::LightFadeFromTo:
-      HandleOutputCommand<protocol::LightFadeFromTo>(reception, id, payload);
+    case CommandId::LightUpdate:
+      HandleOutputCommand(reception, id, payload);
       break;
 
     case CommandId::Prepare:

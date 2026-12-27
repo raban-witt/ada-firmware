@@ -10,6 +10,7 @@
 #include "animation/easing.hpp"
 #include "light/update.hpp"
 #include "protocol/detail/parameter_order.hpp"
+#include "protocol/header.hpp"
 #include "protocol/serialization.hpp"
 
 namespace protocol {
@@ -144,5 +145,31 @@ struct DecodedUpdate {
   }
   return DecodedUpdate{update, offset};
 }
+
+// An ESP-NOW command must consume the entire payload.
+struct LightUpdate {
+  static constexpr auto kCommandId{CommandId::LightUpdate};
+  static constexpr std::size_t kMaxPayloadLength{kMaxLightUpdateLength};
+
+  light::Update update{};
+
+  constexpr bool operator==(const LightUpdate&) const = default;
+
+  [[nodiscard]] constexpr std::size_t Encode(
+    std::span<std::uint8_t> bytes
+  ) const noexcept {
+    return EncodeLightUpdate(bytes, update);
+  }
+
+  [[nodiscard]] static constexpr std::optional<LightUpdate> Decode(
+    std::span<const std::uint8_t> bytes
+  ) noexcept {
+    const auto decoded{DecodeLightUpdate(bytes)};
+    if (!decoded || decoded->consumed != bytes.size()) {
+      return std::nullopt;
+    }
+    return LightUpdate{decoded->update};
+  }
+};
 
 }  // namespace protocol

@@ -15,9 +15,6 @@ namespace tests {
 [[nodiscard]] int RunResponseTests();
 [[nodiscard]] int RunLightStateTests();
 [[nodiscard]] int RunLightUpdateTests();
-[[nodiscard]] int RunLightSetTests();
-[[nodiscard]] int RunFadeToTests();
-[[nodiscard]] int RunFadeFromToTests();
 [[nodiscard]] int RunPrepareTests();
 [[nodiscard]] int RunGoTests();
 [[nodiscard]] int RunCueSlotTests();

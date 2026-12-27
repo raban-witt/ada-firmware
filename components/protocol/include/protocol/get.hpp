@@ -12,12 +12,14 @@ namespace protocol {
 
 struct Ping {
   static constexpr auto kCommandId{CommandId::Ping};
-  static constexpr std::size_t kPayloadLength{0};
-  using Payload = std::array<std::uint8_t, kPayloadLength>;
+  static constexpr std::size_t kMaxPayloadLength{0};
+  using Payload = std::array<std::uint8_t, kMaxPayloadLength>;
 
-  constexpr void Encode(
-    std::span<std::uint8_t, kPayloadLength>
-  ) const noexcept {}
+  [[nodiscard]] constexpr std::size_t Encode(
+    std::span<std::uint8_t>
+  ) const noexcept {
+    return 0;
+  }
 
   [[nodiscard]] static constexpr std::optional<Ping> Decode(
     std::span<const std::uint8_t> bytes

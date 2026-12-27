@@ -15,7 +15,7 @@ namespace {
 using protocol::Go;
 
 static_assert(protocol::Command<Go>);
-static_assert(Go::kPayloadLength == 8);
+static_assert(Go::kMaxPayloadLength == 8);
 
 void TestGroupedGoPacket() {
   constexpr Go go{{0x12345678, 0xABCDEF01}};

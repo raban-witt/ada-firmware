@@ -6,37 +6,37 @@
 #include <span>
 #include <string_view>
 
-#include "protocol/light_command.hpp"
+#include "light/update.hpp"
 
 namespace controller::manual {
 
 // Every nonzero command has its own dark endpoint on the receiver.
-inline constexpr protocol::LightFadeFromTo kFade{
-  .mask = light::Parameter::All,
-  .from = {.red = 256},
-  .to = {},
-  .duration = 500'000,
-  .easing = animation::Easing::Linear,
-};
+inline constexpr auto kFade{[] {
+  light::Update update;
+  update.FromTo(
+    light::Parameter::All, {.red = 256}, {}, 500'000, animation::Easing::Linear
+  );
+  return update;
+}()};
 
-inline constexpr protocol::LightSet kOff{
-  .mask = light::Parameter::All,
-  .state = {},
-};
+inline constexpr auto kOff{[] {
+  light::Update update;
+  update.Set(light::Parameter::All, {});
+  return update;
+}()};
 
-inline constexpr protocol::LightFadeTo kShorten{
-  .mask = light::Parameter::All,
-  .to = {},
-  .duration = 150'000,
-  .easing = animation::Easing::Linear,
-};
+inline constexpr auto kShorten{[] {
+  light::Update update;
+  update.To(light::Parameter::All, {}, 150'000, animation::Easing::Linear);
+  return update;
+}()};
 
 inline constexpr std::uint32_t kFollowUpMs{150};
 inline constexpr auto kCooldown{std::chrono::seconds{3}};
 
 struct Step {
   std::uint32_t delay_ms;
-  protocol::LightCommand command;
+  light::Update update;
 };
 
 inline constexpr std::string_view kFadeAll{"fade all"};

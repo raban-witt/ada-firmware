@@ -14,9 +14,7 @@ using controller::manual::kShorten;
 using controller::manual::Steps;
 
 void StartFade(light::Engine& engine) {
-  engine.FromTo(
-    kFade.mask, kFade.from, kFade.to, kFade.duration, kFade.easing, 0
-  );
+  engine.Apply(kFade, 0);
 }
 
 void TestManualCommandsRequireExactInput() {
@@ -35,16 +33,17 @@ void TestManualFadeStartsOnce() {
   const auto steps{Steps("fade")};
   TEST_ASSERT_EQUAL_UINT32(1, steps.size());
   TEST_ASSERT_EQUAL_UINT32(0, steps[0].delay_ms);
-  TEST_ASSERT_TRUE(steps[0].command == protocol::LightCommand{kFade});
+  TEST_ASSERT_TRUE(steps[0].update == kFade);
 }
 
 void TestBroadcastFadeIsOneBoundedStep() {
   const auto steps{Steps("fade all")};
   TEST_ASSERT_EQUAL_UINT32(1, steps.size());
   TEST_ASSERT_EQUAL_UINT32(0, steps[0].delay_ms);
-  TEST_ASSERT_TRUE(steps[0].command == protocol::LightCommand{kFade});
-  TEST_ASSERT_TRUE(kFade.to == light::State{});
-  TEST_ASSERT_EQUAL_UINT32(500'000, kFade.duration);
+  TEST_ASSERT_TRUE(steps[0].update == kFade);
+  const auto& red{kFade.transition(light::Parameter::Red)};
+  TEST_ASSERT_EQUAL_UINT16(0, red.to);
+  TEST_ASSERT_EQUAL_UINT32(500'000, red.duration);
 }
 
 void TestBroadcastRequiresExactCommand() {
@@ -58,17 +57,17 @@ void TestBroadcastRequiresExactCommand() {
 void TestManualCutSendsOff() {
   const auto steps{Steps("cut")};
   TEST_ASSERT_EQUAL_UINT32(2, steps.size());
-  TEST_ASSERT_TRUE(steps[0].command == protocol::LightCommand{kFade});
+  TEST_ASSERT_TRUE(steps[0].update == kFade);
   TEST_ASSERT_EQUAL_UINT32(150, steps[1].delay_ms);
-  TEST_ASSERT_TRUE(steps[1].command == protocol::LightCommand{kOff});
+  TEST_ASSERT_TRUE(steps[1].update == kOff);
 }
 
 void TestManualToShortensFade() {
   const auto steps{Steps("to")};
   TEST_ASSERT_EQUAL_UINT32(2, steps.size());
-  TEST_ASSERT_TRUE(steps[0].command == protocol::LightCommand{kFade});
+  TEST_ASSERT_TRUE(steps[0].update == kFade);
   TEST_ASSERT_EQUAL_UINT32(150, steps[1].delay_ms);
-  TEST_ASSERT_TRUE(steps[1].command == protocol::LightCommand{kShorten});
+  TEST_ASSERT_TRUE(steps[1].update == kShorten);
 }
 
 void TestRedFadeWithoutFollowUp() {
@@ -93,7 +92,7 @@ void TestSetInterruptsFade() {
   light::Engine engine{};
   StartFade(engine);
   TEST_ASSERT_TRUE(engine.StateAt(150'000).red > 0);
-  engine.Set(kOff.mask, kOff.state);
+  engine.Apply(kOff, 150'000);
   TEST_ASSERT_TRUE(engine.StateAt(150'000) == light::State{});
   TEST_ASSERT_FALSE(engine.IsAnimating(150'000));
 }
@@ -102,9 +101,7 @@ void TestFadeToContinuesFromCurrentLevel() {
   light::Engine engine{};
   StartFade(engine);
   const auto before{engine.StateAt(150'000)};
-  engine.To(
-    kShorten.mask, kShorten.to, kShorten.duration, kShorten.easing, 150'000
-  );
+  engine.Apply(kShorten, 150'000);
   TEST_ASSERT_TRUE(engine.StateAt(150'000) == before);
   TEST_ASSERT_TRUE(engine.StateAt(225'000).red < before.red);
   TEST_ASSERT_TRUE(engine.StateAt(225'000).red > 0);
@@ -113,9 +110,9 @@ void TestFadeToContinuesFromCurrentLevel() {
 
 void TestFollowUpsCannotLightDarkReceiver() {
   light::Engine engine{};
-  engine.To(kShorten.mask, kShorten.to, kShorten.duration, kShorten.easing, 0);
+  engine.Apply(kShorten, 0);
   TEST_ASSERT_TRUE(engine.StateAt(75'000) == light::State{});
-  engine.Set(kOff.mask, kOff.state);
+  engine.Apply(kOff, 150'000);
   TEST_ASSERT_TRUE(engine.StateAt(150'000) == light::State{});
 }
 

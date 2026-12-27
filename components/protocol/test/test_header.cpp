@@ -16,8 +16,8 @@ using protocol::Header;
 using protocol::HeaderDescriptor;
 
 void TestEncodeHeader() {
-  constexpr HeaderDescriptor kDescriptor{0xABCD, 0xFF, CommandId::LightSet};
-  constexpr Header kExpected{0xCD, 0xAB, 0xFF, 0x10};
+  constexpr HeaderDescriptor kDescriptor{0xABCD, 0xFF, CommandId::LightUpdate};
+  constexpr Header kExpected{0xCD, 0xAB, 0xFF, 0x13};
 
   const auto header{EncodeHeader(kDescriptor)};
 
@@ -25,14 +25,14 @@ void TestEncodeHeader() {
 }
 
 void TestDecodeHeader() {
-  constexpr Header kHeader{0x34, 0x12, 0x42, 0x11};
+  constexpr Header kHeader{0x34, 0x12, 0x42, 0x13};
 
   const auto descriptor{DecodeHeader(kHeader)};
 
   TEST_ASSERT_TRUE(descriptor.has_value());
   TEST_ASSERT_EQUAL_HEX16(0x1234, descriptor->packet_id);
   TEST_ASSERT_EQUAL_HEX8(0x42, descriptor->group_id);
-  TEST_ASSERT_TRUE(descriptor->command_id == CommandId::LightFadeTo);
+  TEST_ASSERT_TRUE(descriptor->command_id == CommandId::LightUpdate);
   TEST_ASSERT_EQUAL_HEX8(0x42, protocol::ExtractGroupId(kHeader));
 }
 

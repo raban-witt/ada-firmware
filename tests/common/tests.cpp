@@ -22,9 +22,6 @@ int RunAll() {
   failures += RunResponseTests();
   failures += RunLightStateTests();
   failures += RunLightUpdateTests();
-  failures += RunLightSetTests();
-  failures += RunFadeToTests();
-  failures += RunFadeFromToTests();
   failures += RunPrepareTests();
   failures += RunGoTests();
   failures += RunCueSlotTests();

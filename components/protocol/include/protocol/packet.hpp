@@ -14,19 +14,22 @@ namespace protocol {
 template <typename T>
 concept Command = requires(
   const T& command,
-  std::span<std::uint8_t, T::kPayloadLength> output,
+  std::span<std::uint8_t> output,
   std::span<const std::uint8_t> input
 ) {
+  { T::kMaxPayloadLength } -> std::convertible_to<std::size_t>;
   requires !IsResponse(T::kCommandId);
-  { command.Encode(output) } noexcept -> std::same_as<void>;
+  { command.Encode(output) } noexcept -> std::same_as<std::size_t>;
   { T::Decode(input) } noexcept -> std::same_as<std::optional<T>>;
 };
 
 template <Command T>
-inline constexpr std::size_t kPacketLength{kHeaderLength + T::kPayloadLength};
+inline constexpr std::size_t kMaxPacketLength{
+  kHeaderLength + T::kMaxPayloadLength
+};
 
 template <Command T, std::size_t N>
-  requires(N >= kHeaderLength && T::kPayloadLength <= N - kHeaderLength)
+  requires(N >= kHeaderLength)
 [[nodiscard]] constexpr std::size_t EncodePacket(
   std::array<std::uint8_t, N>& buffer,
   PacketId id,
@@ -40,10 +43,13 @@ template <Command T, std::size_t N>
   };
 
   std::span bytes{buffer};
+  const auto size{command.Encode(bytes.template subspan<kHeaderLength>())};
+  // Ping is the only command with an empty payload.
+  if (size == 0 && T::kMaxPayloadLength != 0) {
+    return 0;
+  }
   EncodeHeader(bytes.template first<kHeaderLength>(), header);
-  command.Encode(bytes.template subspan<kHeaderLength, T::kPayloadLength>());
-
-  return kHeaderLength + T::kPayloadLength;
+  return kHeaderLength + size;
 }
 
 }  // namespace protocol

@@ -15,10 +15,10 @@ using animation::Easing;
 using light::Parameter;
 using light::State;
 using protocol::Prepare;
-using Payload = std::array<std::uint8_t, Prepare::kPayloadLength>;
+using Payload = std::array<std::uint8_t, Prepare::kMaxPayloadLength>;
 
 static_assert(protocol::Command<Prepare>);
-static_assert(Prepare::kPayloadLength == 64);
+static_assert(Prepare::kMaxPayloadLength == 64);
 
 constexpr Prepare MixedCue() {
   Prepare cue{.key = {0x12345678, 0xABCDEF01}};
@@ -43,37 +43,33 @@ constexpr Prepare MixedCue() {
   return cue;
 }
 
-constexpr Payload RedOnly() {
-  Prepare cue{.key = {1, 1}};
-  cue.update.Set(Parameter::Red, State{.red = 42});
-  Payload bytes{};
-  cue.Encode(bytes);
-  return bytes;
-}
-
 void TestPreparePacketLayout() {
-  constexpr std::array<std::uint8_t, 68> expected{
-    0xCD, 0xAB, 0, 0x20,
-    0x78, 0x56, 0x34, 0x12, 0x01, 0xEF, 0xCD, 0xAB, 0x3F, 0x21,
+  constexpr std::array<std::uint8_t, 45> expected{
+    0xCD, 0xAB, 0, 0x22,
+    0x78, 0x56, 0x34, 0x12, 0x01, 0xEF, 0xCD, 0xAB, 0x5B, 0x0D,
     0x22, 0x11, 0x44, 0x33, 0x88, 0x77, 0x66, 0x55, 1,
-    0, 0, 2, 0, 0xF4, 1, 0, 0, 0,
-    0, 0, 3, 0, 0, 0, 0, 0, 0,
-    0, 0, 4, 0, 0, 0, 0, 0, 0,
-    0, 0, 0xB8, 0x0B, 0, 0, 0, 0, 0,
+    2, 0, 0xF4, 1, 0, 0, 0,
+    3, 0, 4, 0, 0xB8, 0x0B,
     0, 0, 0xFF, 0xFF, 1, 0, 0, 0, 0,
   };
-  std::array<std::uint8_t, 68> bytes{};
+  std::array<std::uint8_t, protocol::kMaxPacketLength<Prepare>> bytes{};
   bytes.fill(0xFF);
   const auto size{protocol::EncodePacket(bytes, 0xABCD, 0, MixedCue())};
-  TEST_ASSERT_EQUAL_UINT32(68, size);
-  TEST_ASSERT_EQUAL_HEX8_ARRAY(expected.data(), bytes.data(), bytes.size());
+  TEST_ASSERT_EQUAL_UINT32(expected.size(), size);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(expected.data(), bytes.data(), size);
+  TEST_ASSERT_EQUAL_HEX8(0xFF, bytes[size]);
 }
 
-void TestPrepareRoundTrip() {
+void TestPrepareAndDirectShareUpdate() {
   const auto cue{MixedCue()};
   Payload bytes{};
-  cue.Encode(bytes);
-  TEST_ASSERT_TRUE(Prepare::Decode(bytes) == cue);
+  const auto size{cue.Encode(bytes)};
+  const auto payload{std::span{bytes}.first(size)};
+  TEST_ASSERT_TRUE(Prepare::Decode(payload) == cue);
+  const auto direct{
+    protocol::LightUpdate::Decode(payload.subspan(protocol::CueKey::kLength))
+  };
+  TEST_ASSERT_TRUE(direct && direct->update == cue.update);
 }
 
 void TestPrepareAllMasks() {
@@ -81,52 +77,64 @@ void TestPrepareAllMasks() {
     Prepare cue{.key = {1, 2}};
     cue.update.Set(static_cast<Parameter>(mask), State{.red = 123});
     Payload bytes{};
-    bytes.fill(0xFF);
-    cue.Encode(bytes);
-    TEST_ASSERT_TRUE(Prepare::Decode(bytes) == cue);
+    const auto size{cue.Encode(bytes)};
+    TEST_ASSERT_TRUE(Prepare::Decode(std::span{bytes}.first(size)) == cue);
   }
 }
 
-void TestPrepareNormalizesZeroDuration() {
-  auto bytes{RedOnly()};
-  bytes[9] = 1;
-  bytes[10] = 7;
-  bytes[18] = 1;
-  const auto decoded{Prepare::Decode(bytes)};
-  TEST_ASSERT_TRUE(decoded.has_value());
-  TEST_ASSERT_TRUE(decoded == Prepare::Decode(RedOnly()));
+void TestPrepareMaximum() {
+  Prepare cue{.key = {1, 2}};
+  cue.update.FromTo(Parameter::All, {}, {}, 1, Easing::Linear);
+  Payload bytes{};
+  TEST_ASSERT_EQUAL_UINT32(64, cue.Encode(bytes));
+  TEST_ASSERT_TRUE(Prepare::Decode(bytes) == cue);
 }
 
 void TestPrepareRejectsWrongLength() {
-  std::array<std::uint8_t, 65> bytes{};
-  auto data{std::span{bytes}};
-  MixedCue().Encode(data.first<64>());
-  TEST_ASSERT_FALSE(Prepare::Decode(data.first<63>()).has_value());
-  TEST_ASSERT_FALSE(Prepare::Decode(data).has_value());
+  Payload bytes{};
+  const auto size{MixedCue().Encode(bytes)};
+  for (std::size_t n{}; n <= bytes.size(); ++n) {
+    const auto decoded{Prepare::Decode(std::span{bytes}.first(n))};
+    TEST_ASSERT_TRUE(decoded.has_value() == (n == size));
+  }
 }
 
 void TestPrepareRejectsZeroIds() {
   for (const auto offset : {0, 4}) {
-    auto bytes{RedOnly()};
+    Prepare cue{.key = {1, 1}};
+    cue.update.Set(Parameter::Red, {.red = 42});
+    std::array<std::uint8_t, 12> bytes{};
+    TEST_ASSERT_EQUAL_UINT32(12, cue.Encode(bytes));
     bytes[offset] = 0;
     TEST_ASSERT_FALSE(Prepare::Decode(bytes).has_value());
   }
 }
 
-void TestPrepareRejectsInvalidMasks() {
-  auto bytes{RedOnly()};
-  bytes[8] = 0;
-  TEST_ASSERT_FALSE(Prepare::Decode(bytes).has_value());
-  bytes[8] = 0x81;
-  TEST_ASSERT_FALSE(Prepare::Decode(bytes).has_value());
-  bytes[8] = 1;
-  bytes[9] = 2;
-  TEST_ASSERT_FALSE(Prepare::Decode(bytes).has_value());
+void TestPrepareDoesNotWritePartialPacket() {
+  Payload bytes{};
+  bytes.fill(0xAB);
+  const auto before{bytes};
+  auto cue{MixedCue()};
+  TEST_ASSERT_EQUAL_UINT32(0, cue.Encode(std::span{bytes}.first(40)));
+  cue.key = {};
+  TEST_ASSERT_EQUAL_UINT32(0, cue.Encode(bytes));
+  cue = Prepare{.key = {1, 1}};
+  TEST_ASSERT_EQUAL_UINT32(0, cue.Encode(bytes));
+  TEST_ASSERT_TRUE(bytes == before);
 }
 
-void TestPrepareRejectsInvalidActiveEasing() {
-  auto bytes{RedOnly()};
-  bytes[18] = 0xFF;
+void TestPrepareRejectsMalformedUpdate() {
+  Prepare cue{.key = {1, 1}};
+  cue.update.To(Parameter::Red, {}, 1, Easing::Linear);
+  std::array<std::uint8_t, 17> bytes{};
+  TEST_ASSERT_EQUAL_UINT32(bytes.size(), cue.Encode(bytes));
+  bytes[16] = 0xFF;
+  TEST_ASSERT_FALSE(Prepare::Decode(bytes).has_value());
+  bytes[16] = 0;
+  bytes[12] = 0;
+  TEST_ASSERT_FALSE(Prepare::Decode(bytes).has_value());
+  bytes[12] = 1;
+  bytes[9] = 0x80;
   TEST_ASSERT_FALSE(Prepare::Decode(bytes).has_value());
 }
 
@@ -136,13 +144,13 @@ int RunPrepareTests() {
   UNITY_BEGIN();
 
   RUN_TEST(TestPreparePacketLayout);
-  RUN_TEST(TestPrepareRoundTrip);
+  RUN_TEST(TestPrepareAndDirectShareUpdate);
   RUN_TEST(TestPrepareAllMasks);
-  RUN_TEST(TestPrepareNormalizesZeroDuration);
+  RUN_TEST(TestPrepareMaximum);
   RUN_TEST(TestPrepareRejectsWrongLength);
   RUN_TEST(TestPrepareRejectsZeroIds);
-  RUN_TEST(TestPrepareRejectsInvalidMasks);
-  RUN_TEST(TestPrepareRejectsInvalidActiveEasing);
+  RUN_TEST(TestPrepareDoesNotWritePartialPacket);
+  RUN_TEST(TestPrepareRejectsMalformedUpdate);
 
   return UNITY_END();
 }
