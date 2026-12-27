@@ -40,6 +40,10 @@ class Cue {
     return latency_;
   }
 
+  [[nodiscard]] const espnow::MacAddress& target() const noexcept {
+    return target_;
+  }
+
   [[nodiscard]] const protocol::Prepare& prepare() const noexcept {
     return prepare_;
   }

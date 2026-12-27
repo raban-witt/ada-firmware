@@ -233,7 +233,7 @@ class Application {
       return;
     }
 
-    const auto result{Radio::Send(cue_.prepare())};
+    const auto result{Radio::Send(cue_.target(), cue_.prepare())};
     if (result) {
       cue_.Sent(*result, Policy::Now());
     } else if (result.error() == SendError::Fault) {

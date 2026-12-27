@@ -79,25 +79,26 @@ class Radio {
 
   // Valid only while HasTarget(Target::Single) is true.
   [[nodiscard]] static espnow::MacAddress selected_peer() noexcept {
-    return peer_address_;
+    return selected_peer_;
   }
 
   [[nodiscard]] static bool Receive(Reply& reply) noexcept {
-    return state_ != State::Uninitialized && state_ != State::Fault &&
-           Transport::Receive(reply);
+    return IsOperational() && Transport::Receive(reply);
   }
 
-  [[nodiscard]] static SendResult Send(const protocol::Prepare& prepare) {
-    if (!HasTarget(Target::Single)) {
-      return std::unexpected{SendError::Fault};
+  [[nodiscard]] static SendResult Send(
+    const espnow::MacAddress& address, const protocol::Prepare& prepare
+  ) {
+    if (const auto peer{EnsurePeer(address)}; !peer) {
+      return std::unexpected{peer.error()};
     }
-    return Transmit(peer_address_, prepare);
+    return Transmit(address, prepare);
   }
 
   [[nodiscard]] static std::expected<void, SendError> BroadcastGo(
     protocol::CueKey key
   ) {
-    if (!HasTarget(Target::Single)) {
+    if (!IsOperational()) {
       return std::unexpected{SendError::Fault};
     }
     const protocol::Go go{key};
@@ -119,8 +120,11 @@ class Radio {
     if (!HasTarget(target)) {
       return false;
     }
+    if (target == Target::Single && !EnsurePeer(selected_peer_)) {
+      return false;
+    }
     const auto& address{
-      target == Target::All ? espnow::kBroadcastMac : peer_address_
+      target == Target::All ? espnow::kBroadcastMac : selected_peer_
     };
     return std::visit(
       [&address](const auto& value) {
@@ -131,15 +135,10 @@ class Radio {
   }
 
   [[nodiscard]] static std::optional<Discovery> Discover(Target target) {
-    if (state_ == State::Uninitialized || state_ == State::Fault) {
+    if (!IsOperational()) {
       return {};
     }
-    if (state_ == State::Single) {
-      if (!Transport::RemovePeer(peer_address_)) {
-        state_ = State::Fault;
-        return {};
-      }
-    }
+    // Discovery changes the manual selection only. Register peers on demand.
     state_ = State::Idle;
     Reply reply{};
     for (std::size_t i{}; i < kReplyDepth && Receive(reply); ++i) {
@@ -175,13 +174,10 @@ class Radio {
       state_ = State::All;
       return result;
     }
-    if (result.count != 1) {
+    if (result.count != 1 || !IsUnicast(sources.front())) {
       return {};
     }
-    if (!Transport::AddPeer(sources.front())) {
-      return {};
-    }
-    peer_address_ = sources.front();
+    selected_peer_ = sources.front();
     state_ = State::Single;
     return result;
   }
@@ -194,6 +190,41 @@ class Radio {
     All,
     Fault
   };
+
+  [[nodiscard]] static bool IsOperational() noexcept {
+    return state_ != State::Uninitialized && state_ != State::Fault;
+  }
+
+  [[nodiscard]] static constexpr bool IsUnicast(
+    const espnow::MacAddress& address
+  ) noexcept {
+    return address != espnow::MacAddress{} && (address.front() & 1u) == 0;
+  }
+
+  // The permanent broadcast peer is independent of this one unicast slot.
+  [[nodiscard]] static std::expected<void, SendError> EnsurePeer(
+    const espnow::MacAddress& address
+  ) {
+    if (!IsOperational() || !IsUnicast(address)) {
+      return std::unexpected{SendError::Fault};
+    }
+    if (active_peer_ == address) {
+      return {};
+    }
+    if (active_peer_) {
+      if (!Transport::RemovePeer(*active_peer_)) {
+        // The driver state is uncertain. Never risk adding a second peer.
+        state_ = State::Fault;
+        return std::unexpected{SendError::Fault};
+      }
+      active_peer_.reset();
+    }
+    if (!Transport::AddPeer(address)) {
+      return std::unexpected{SendError::Retryable};
+    }
+    active_peer_ = address;
+    return {};
+  }
 
   template <protocol::Command T>
   [[nodiscard]] static SendResult Transmit(
@@ -216,7 +247,8 @@ class Radio {
     return id;
   }
 
-  inline static espnow::MacAddress peer_address_{};
+  inline static espnow::MacAddress selected_peer_{};
+  inline static std::optional<espnow::MacAddress> active_peer_;
   inline static State state_{State::Uninitialized};
   inline static protocol::PacketId last_packet_id_{0xAC00};
 };
