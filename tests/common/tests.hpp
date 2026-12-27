@@ -29,7 +29,7 @@ namespace tests {
 [[nodiscard]] int RunAthomSessionTests();
 [[nodiscard]] int RunAthomCommandTests();
 [[nodiscard]] int RunControllerCueTests();
-[[nodiscard]] int RunControllerRadioTests(bool fail_initialization = false);
+[[nodiscard]] int RunControllerRadioTests();
 [[nodiscard]] int RunSerialTests();
 [[nodiscard]] int RunTimeTests();
 [[nodiscard]] int RunAll();

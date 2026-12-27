@@ -1,14 +1,21 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
+#include <variant>
 
 #include <esp_err.h>
 
 #include "controller/reply.hpp"
+#include "espnow/types.hpp"
+#include "protocol/get.hpp"
+#include "protocol/go.hpp"
 #include "protocol/light_command.hpp"
 #include "protocol/packet.hpp"
 #include "protocol/prepare.hpp"
@@ -34,46 +41,154 @@ struct Discovery {
   std::size_t count{};
 };
 
-// One initialized instance per boot, used by a single task.
+template <typename T>
+concept RadioTransport = requires(
+  const espnow::MacAddress& address,
+  espnow::PayloadView payload,
+  Reply& reply
+) {
+  { T::Init() } -> std::same_as<esp_err_t>;
+  { T::AddPeer(address) } -> std::same_as<bool>;
+  { T::RemovePeer(address) } -> std::same_as<bool>;
+  { T::Send(address, payload) }
+    -> std::same_as<std::expected<void, SendError>>;
+  { T::Receive(reply) } -> std::same_as<bool>;
+  { T::ClearOverflow() } -> std::same_as<void>;
+  { T::Overflowed() } -> std::same_as<bool>;
+  { T::WaitForReplies() } -> std::same_as<void>;
+};
+
+// One caller per transport. A failed initialization requires a reboot.
+template <RadioTransport Transport>
 class Radio {
- private:
-  struct ConstructionKey {
-    explicit ConstructionKey() = default;
-  };
-
  public:
-  // One attempt per boot, even if hardware initialization fails partway.
-  [[nodiscard]] static std::expected<Radio, esp_err_t> Create() noexcept;
+  Radio() = delete;
 
-  // Allow expected to construct Radio in place without exposing the key.
-  explicit Radio(ConstructionKey) noexcept {}
+  [[nodiscard]] static esp_err_t Init() noexcept {
+    if (state_ != State::Uninitialized) {
+      return ESP_ERR_INVALID_STATE;
+    }
+    const auto result{Transport::Init()};
+    state_ = result == ESP_OK ? State::Idle : State::Fault;
+    return result;
+  }
 
-  Radio(const Radio&) = delete;
-  Radio& operator=(const Radio&) = delete;
-  Radio(Radio&&) = delete;
-  Radio& operator=(Radio&&) = delete;
-
-  // Each discovery replaces the previous selection.
-  [[nodiscard]] std::optional<Discovery> Discover(Target target);
-
-  [[nodiscard]] bool HasTarget(Target target) const noexcept {
+  [[nodiscard]] static bool HasTarget(Target target) noexcept {
     return state_ == (target == Target::All ? State::All : State::Single);
   }
 
   // Valid only while HasTarget(Target::Single) is true.
-  [[nodiscard]] Address selected_peer() const noexcept {
+  [[nodiscard]] static espnow::MacAddress selected_peer() noexcept {
     return peer_address_;
   }
 
-  [[nodiscard]] bool Receive(Reply& reply) noexcept;
-  [[nodiscard]] SendResult Send(const protocol::Prepare& prepare);
-  [[nodiscard]] bool Send(Target target, const protocol::LightCommand& command);
-  [[nodiscard]] bool BroadcastGo(protocol::CueKey key);
+  [[nodiscard]] static bool Receive(Reply& reply) noexcept {
+    return state_ != State::Uninitialized && state_ != State::Fault &&
+           Transport::Receive(reply);
+  }
+
+  [[nodiscard]] static SendResult Send(const protocol::Prepare& prepare) {
+    if (!HasTarget(Target::Single)) {
+      return std::unexpected{SendError::Fault};
+    }
+    return Transmit(peer_address_, prepare);
+  }
+
+  [[nodiscard]] static std::expected<void, SendError> BroadcastGo(
+    protocol::CueKey key
+  ) {
+    if (!HasTarget(Target::Single)) {
+      return std::unexpected{SendError::Fault};
+    }
+    const protocol::Go go{key};
+    const auto first{Transmit(espnow::kBroadcastMac, go)};
+    if (!first && first.error() == SendError::Fault) {
+      return std::unexpected{SendError::Fault};
+    }
+    // A fatal error takes precedence even if the first GO was sent.
+    const auto second{Transmit(espnow::kBroadcastMac, go)};
+    if (!second && (!first || second.error() == SendError::Fault)) {
+      return std::unexpected{second.error()};
+    }
+    return {};
+  }
+
+  [[nodiscard]] static bool Send(
+    Target target, const protocol::LightCommand& command
+  ) {
+    if (!HasTarget(target)) {
+      return false;
+    }
+    const auto& address{
+      target == Target::All ? espnow::kBroadcastMac : peer_address_
+    };
+    return std::visit(
+      [&address](const auto& value) {
+        return Transmit(address, value).has_value();
+      },
+      command
+    );
+  }
+
+  [[nodiscard]] static std::optional<Discovery> Discover(Target target) {
+    if (state_ == State::Uninitialized || state_ == State::Fault) {
+      return {};
+    }
+    if (state_ == State::Single) {
+      if (!Transport::RemovePeer(peer_address_)) {
+        state_ = State::Fault;
+        return {};
+      }
+    }
+    state_ = State::Idle;
+    Reply reply{};
+    for (std::size_t i{}; i < kReplyDepth && Receive(reply); ++i) {
+      // Drop replies left over from an earlier discovery.
+    }
+    Transport::ClearOverflow();
+    const auto ping{Transmit(espnow::kBroadcastMac, protocol::Ping{})};
+    if (!ping) {
+      return {};
+    }
+    Transport::WaitForReplies();
+    Discovery result{};
+    std::array<espnow::MacAddress, kReplyDepth> sources{};
+    for (std::size_t i{}; i < kReplyDepth && Receive(reply); ++i) {
+      if (reply.packet_id != *ping ||
+          reply.status != protocol::CommandId::ResponseOk) {
+        continue;
+      }
+      const auto seen{std::span{sources}.first(result.count)};
+      if (std::ranges::find(seen, reply.source) != seen.end()) {
+        continue;
+      }
+      const auto& mac{reply.source};
+      sources[result.count] = mac;
+      result.suffixes[result.count++] =
+        (std::uint32_t{mac[3]} << 16) | (std::uint32_t{mac[4]} << 8) | mac[5];
+    }
+    if (Transport::Overflowed() || result.count == 0) {
+      return {};
+    }
+    if (target == Target::All) {
+      // The broadcast peer is registered at startup. Replies are diagnostic.
+      state_ = State::All;
+      return result;
+    }
+    if (result.count != 1) {
+      return {};
+    }
+    if (!Transport::AddPeer(sources.front())) {
+      return {};
+    }
+    peer_address_ = sources.front();
+    state_ = State::Single;
+    return result;
+  }
 
  private:
-  [[nodiscard]] static esp_err_t Initialize() noexcept;
-
   enum class State {
+    Uninitialized,
     Idle,
     Single,
     All,
@@ -81,11 +196,29 @@ class Radio {
   };
 
   template <protocol::Command T>
-  [[nodiscard]] SendResult Transmit(const Address& address, const T& command);
+  [[nodiscard]] static SendResult Transmit(
+    const espnow::MacAddress& address, const T& command
+  ) {
+    static_assert(protocol::kPacketLength<T> <= espnow::kMaxPayloadSize);
 
-  Address peer_address_{};
-  State state_{State::Idle};
-  protocol::PacketId last_packet_id_{0xAC00};
+    const auto id{++last_packet_id_};
+    std::array<std::uint8_t, protocol::kPacketLength<T>> packet{};
+    const auto size{
+      protocol::EncodePacket(packet, id, protocol::kNoGroup, command)
+    };
+    const auto result{Transport::Send(address, std::span{packet}.first(size))};
+    if (!result) {
+      if (result.error() == SendError::Fault) {
+        state_ = State::Fault;
+      }
+      return std::unexpected{result.error()};
+    }
+    return id;
+  }
+
+  inline static espnow::MacAddress peer_address_{};
+  inline static State state_{State::Uninitialized};
+  inline static protocol::PacketId last_packet_id_{0xAC00};
 };
 
 }  // namespace controller

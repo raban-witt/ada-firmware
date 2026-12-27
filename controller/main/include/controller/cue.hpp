@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "controller/reply.hpp"
+#include "espnow/types.hpp"
 #include "protocol/prepare.hpp"
 #include "timing/time.hpp"
 
@@ -34,7 +35,9 @@ class Cue {
     return prepare_;
   }
 
-  [[nodiscard]] bool Begin(Address target, const light::Update& update) noexcept {
+  [[nodiscard]] bool Begin(
+    espnow::MacAddress target, const light::Update& update
+  ) noexcept {
     auto& key{prepare_.key};
     if (state_ == CueState::Preparing || !key.session_id ||
         key.cue_id == std::numeric_limits<protocol::CueId>::max() ||
@@ -101,7 +104,7 @@ class Cue {
 
  private:
   protocol::Prepare prepare_;
-  Address target_{};
+  espnow::MacAddress target_{};
   CueState state_{CueState::Idle};
   unsigned attempts_{};
   std::optional<protocol::PacketId> pending_packet_id_;

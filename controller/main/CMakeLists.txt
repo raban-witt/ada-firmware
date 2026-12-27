@@ -1,9 +1,7 @@
 idf_component_register(
     SRCS
-        "src/application.cpp"
         "src/main.cpp"
-        "src/radio.cpp"
-        "src/radio_factory.cpp"
+        "src/hardware.cpp"
         "src/session.cpp"
     PRIV_INCLUDE_DIRS "include"
     PRIV_REQUIRES

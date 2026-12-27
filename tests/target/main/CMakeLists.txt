@@ -6,7 +6,7 @@ idf_component_register(
         "../../../controller/main/include"
         "../../../receiver/main/include"
     PRIV_REQUIRES animation light protocol groups light_pwm athom_board timing
-        unity log
+        espnow unity log
 )
 
 target_compile_features(${COMPONENT_LIB} PRIVATE cxx_std_23)

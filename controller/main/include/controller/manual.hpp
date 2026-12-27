@@ -6,7 +6,6 @@
 #include <span>
 #include <string_view>
 
-#include "light/update.hpp"
 #include "protocol/light_command.hpp"
 
 namespace controller::manual {
@@ -19,14 +18,6 @@ inline constexpr protocol::LightFadeFromTo kFade{
   .duration = 500'000,
   .easing = animation::Easing::Linear,
 };
-
-[[nodiscard]] constexpr light::Update FadeUpdate() noexcept {
-  light::Update update{};
-  update.FromTo(
-    kFade.mask, kFade.from, kFade.to, kFade.duration, kFade.easing
-  );
-  return update;
-}
 
 inline constexpr protocol::LightSet kOff{
   .mask = light::Parameter::All,

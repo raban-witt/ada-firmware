@@ -3,19 +3,15 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <span>
 
 #include <esp_err.h>
 #include <esp_now.h>
 
+#include "espnow/types.hpp"  // IWYU pragma: export
+
 namespace espnow {
 
-using MacAddress = std::array<std::uint8_t, ESP_NOW_ETH_ALEN>;
-using MacAddressView = std::span<const std::uint8_t, ESP_NOW_ETH_ALEN>;
-using PayloadView = std::span<const std::uint8_t>;
-
-inline constexpr MacAddress kBroadcastMac{0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
-inline constexpr std::size_t kMaxPayloadSize{250};
+static_assert(kMacAddressLength == ESP_NOW_ETH_ALEN);
 
 struct ReceivedPacket {
   MacAddress source{};

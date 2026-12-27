@@ -61,8 +61,10 @@ bool CopyReceivedPacket(
   }
 
   packet.size = static_cast<std::size_t>(len);
-  std::copy_n(info->src_addr, ESP_NOW_ETH_ALEN, packet.source.begin());
-  std::copy_n(info->des_addr, ESP_NOW_ETH_ALEN, packet.destination.begin());
+  std::copy_n(info->src_addr, packet.source.size(), packet.source.begin());
+  std::copy_n(
+    info->des_addr, packet.destination.size(), packet.destination.begin()
+  );
   std::copy_n(data, packet.size, packet.data.begin());
 
   return true;

@@ -7,6 +7,7 @@
 #include "animation/easing.hpp"
 #include "light/parameter.hpp"
 #include "protocol/fade.hpp"
+#include "protocol/light_command.hpp"
 #include "tests.hpp"
 
 namespace tests {
@@ -113,6 +114,20 @@ void TestFadeFromToRejectsInvalidLengths() {
   TEST_ASSERT_FALSE(LightFadeFromTo::Decode(kLong).has_value());
 }
 
+void TestFadeFromToUpdate() {
+  constexpr auto update{protocol::ToUpdate(kCommand)};
+  TEST_ASSERT_TRUE(update.mask() == kCommand.mask);
+  constexpr light::Transition brightness{
+    .duration = kCommand.duration,
+    .from = kCommand.from.brightness,
+    .to = kCommand.to.brightness,
+    .easing = kCommand.easing,
+  };
+  TEST_ASSERT_TRUE(
+    update.transition(light::Parameter::Brightness) == brightness
+  );
+}
+
 }  // namespace
 
 int RunFadeFromToTests() {
@@ -125,6 +140,8 @@ int RunFadeFromToTests() {
   RUN_TEST(TestFadeFromToRejectsInvalidMask);
   RUN_TEST(TestFadeFromToRejectsInvalidEasing);
   RUN_TEST(TestFadeFromToRejectsInvalidLengths);
+
+  RUN_TEST(TestFadeFromToUpdate);
 
   return UNITY_END();
 }

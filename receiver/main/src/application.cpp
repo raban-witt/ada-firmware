@@ -20,7 +20,6 @@
 #include "espnow.hpp"
 #include "groups/membership.hpp"
 #include "groups/storage.hpp"
-#include "light/update.hpp"
 #include "output.hpp"
 #include "protocol.hpp"
 #include "queue.hpp"
@@ -144,41 +143,11 @@ void SendResponse(
   }
 }
 
-[[nodiscard]] light::Update ToUpdate(
-  const protocol::LightSet& command
-) noexcept {
-  light::Update update{};
-  update.Set(command.mask, command.state);
-  return update;
-}
-
-[[nodiscard]] light::Update ToUpdate(
-  const protocol::LightFadeTo& command
-) noexcept {
-  light::Update update{};
-  update.To(command.mask, command.to, command.duration, command.easing);
-  return update;
-}
-
-[[nodiscard]] light::Update ToUpdate(
-  const protocol::LightFadeFromTo& command
-) noexcept {
-  light::Update update{};
-  update.FromTo(
-    command.mask,
-    command.from,
-    command.to,
-    command.duration,
-    command.easing
-  );
-  return update;
-}
-
 template <protocol::Command T>
 void HandleOutputCommand(
   const Reception& reception,
   protocol::PacketId id,
-  std::span<const std::uint8_t> payload
+  espnow::PayloadView payload
 ) {
   const auto command{T::Decode(payload)};
 
@@ -192,7 +161,7 @@ void HandleOutputCommand(
   }
 
   if (!output::Submit({
-        .update = ToUpdate(*command),
+        .update = protocol::ToUpdate(*command),
         .received_at = reception.received_at,
       })) {
     ESP_LOGW(kTag, "Output queue full, dropped update");
@@ -206,7 +175,7 @@ std::optional<espnow::MacAddress> cue_controller;
 void HandlePrepare(
   const espnow::ReceivedPacket& packet,
   const protocol::HeaderDescriptor& header,
-  std::span<const std::uint8_t> payload
+  espnow::PayloadView payload
 ) {
   using protocol::CommandId;
   // Never send a burst of responses to a broadcast or multicast Prepare.
@@ -243,7 +212,7 @@ void HandlePrepare(
 
 void HandleGo(
   const Reception& reception,
-  std::span<const std::uint8_t> payload
+  espnow::PayloadView payload
 ) {
   if (!cue_controller || *cue_controller != reception.packet.source) {
     return;

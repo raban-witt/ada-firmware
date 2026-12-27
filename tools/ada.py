@@ -163,6 +163,11 @@ def main():
                 continue
             result = request(fd, f"go {key}" if command == "go" else command)
             print(f"{result}  {(time.monotonic() - start) * 1000:.1f} ms")
+            if result == "ERR RADIO_FAULT":
+                key = None
+                selected = None
+                print("GO may have fired. Do not retry. Reset the S3 and reconnect.")
+                continue
             if result == "ERR BUSY":
                 continue
             if command == "prepare fade" and result.startswith("OK PREPARING "):

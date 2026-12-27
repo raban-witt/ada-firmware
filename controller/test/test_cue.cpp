@@ -3,6 +3,8 @@
 #include "controller/cue.hpp"
 #include "controller/manual.hpp"
 #include "controller/serial.hpp"
+#include "espnow/types.hpp"
+#include "protocol/light_command.hpp"
 #include "tests.hpp"
 
 namespace tests {
@@ -11,12 +13,12 @@ namespace {
 using controller::Cue;
 using controller::CueState;
 using protocol::CommandId;
-constexpr controller::Address kPeer{1, 2, 3, 4, 5, 6};
+constexpr espnow::MacAddress kPeer{1, 2, 3, 4, 5, 6};
 constexpr timing::LocalTime kStart{};
 constexpr auto kDeadline{kStart + Cue::kAckTimeout};
 constexpr auto kBefore{kDeadline - timing::Duration{1}};
 
-constexpr auto kUpdate{controller::manual::FadeUpdate()};
+constexpr auto kUpdate{protocol::ToUpdate(controller::manual::kFade)};
 
 void TestNoSessionOrEmptyUpdate() {
   Cue disabled{0};

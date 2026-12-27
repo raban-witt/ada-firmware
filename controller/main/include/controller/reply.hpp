@@ -1,17 +1,13 @@
 #pragma once
 
-#include <array>
-#include <cstdint>
-
+#include "espnow/types.hpp"
 #include "protocol/header.hpp"
 #include "timing/time.hpp"
 
 namespace controller {
 
-using Address = std::array<std::uint8_t, 6>;
-
 struct Reply {
-  Address source;
+  espnow::MacAddress source;
   protocol::PacketId packet_id;
   protocol::CommandId status;
   timing::LocalTime received_at;

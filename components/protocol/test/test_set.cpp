@@ -4,6 +4,7 @@
 #include <unity.h>
 
 #include "light/parameter.hpp"
+#include "protocol/light_command.hpp"
 #include "protocol/set.hpp"
 #include "tests.hpp"
 
@@ -95,6 +96,17 @@ void TestLightSetRejectsLongPayload() {
   TEST_ASSERT_FALSE(LightSet::Decode(kLong).has_value());
 }
 
+void TestSetToUpdate() {
+  constexpr auto update{protocol::ToUpdate(kCommand)};
+  TEST_ASSERT_TRUE(update.mask() == kCommand.mask);
+  constexpr light::Transition red{.to = kCommand.state.red};
+  TEST_ASSERT_TRUE(update.transition(light::Parameter::Red) == red);
+  TEST_ASSERT_TRUE(
+    update.transition(light::Parameter::Brightness).to ==
+    kCommand.state.brightness
+  );
+}
+
 }  // namespace
 
 int RunLightSetTests() {
@@ -106,6 +118,8 @@ int RunLightSetTests() {
   RUN_TEST(TestLightSetRejectsInvalidMasks);
   RUN_TEST(TestLightSetRejectsShortPayload);
   RUN_TEST(TestLightSetRejectsLongPayload);
+
+  RUN_TEST(TestSetToUpdate);
 
   return UNITY_END();
 }
