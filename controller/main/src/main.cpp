@@ -36,7 +36,7 @@ extern "C" void app_main() {
   }
 
   ESP_LOGI(kTag, "Ready. Use ping or ping all over native USB.");
-  controller::Application<Policy> application{session.value_or(0)};
+  static controller::Application<Policy> application{session.value_or(0)};
   application.Run();
   ESP_LOGE(kTag, "USB communication stopped. Reset S3.");
 }

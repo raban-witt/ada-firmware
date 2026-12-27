@@ -385,7 +385,7 @@ struct TestPolicy {
     input = commands;
     expected = responses;
     TEST_ASSERT_EQUAL_INT(ESP_OK, Radio::Init());
-    controller::Application<TestPolicy> application{kKey.session_id};
+    static controller::Application<TestPolicy> application{kKey.session_id};
     application.Run();
     TEST_ASSERT_TRUE(expected.empty());
     TEST_ASSERT_TRUE(input.empty());

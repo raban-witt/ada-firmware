@@ -174,7 +174,7 @@ class Radio {
       state_ = State::All;
       return result;
     }
-    if (result.count != 1 || !IsUnicast(sources.front())) {
+    if (result.count != 1 || !espnow::IsUnicast(sources.front())) {
       return {};
     }
     selected_peer_ = sources.front();
@@ -195,17 +195,11 @@ class Radio {
     return state_ != State::Uninitialized && state_ != State::Fault;
   }
 
-  [[nodiscard]] static constexpr bool IsUnicast(
-    const espnow::MacAddress& address
-  ) noexcept {
-    return address != espnow::MacAddress{} && (address.front() & 1u) == 0;
-  }
-
   // The permanent broadcast peer is independent of this one unicast slot.
   [[nodiscard]] static std::expected<void, SendError> EnsurePeer(
     const espnow::MacAddress& address
   ) {
-    if (!IsOperational() || !IsUnicast(address)) {
+    if (!IsOperational() || !espnow::IsUnicast(address)) {
       return std::unexpected{SendError::Fault};
     }
     if (active_peer_ == address) {
