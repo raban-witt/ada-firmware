@@ -1,0 +1,10 @@
+{
+  "mac": "02:00:00:00:00:01",
+  "update": {
+    "red": 0,
+    "green": {"from": 256, "to": 0, "duration_us": 500000},
+    "blue": 0,
+    "white": 0,
+    "brightness": 65535
+  }
+}

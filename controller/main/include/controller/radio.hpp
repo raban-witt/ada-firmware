@@ -11,6 +11,7 @@
 
 #include <esp_err.h>
 
+#include "controller/direct.hpp"
 #include "controller/reply.hpp"
 #include "espnow/types.hpp"
 #include "protocol/get.hpp"
@@ -68,17 +69,8 @@ class Radio {
       return ESP_ERR_INVALID_STATE;
     }
     const auto result{Transport::Init()};
-    state_ = result == ESP_OK ? State::Idle : State::Fault;
+    state_ = result == ESP_OK ? State::Ready : State::Fault;
     return result;
-  }
-
-  [[nodiscard]] static bool HasTarget(Target target) noexcept {
-    return state_ == (target == Target::All ? State::All : State::Single);
-  }
-
-  // Valid only while HasTarget(Target::Single) is true.
-  [[nodiscard]] static espnow::MacAddress selected_peer() noexcept {
-    return selected_peer_;
   }
 
   [[nodiscard]] static bool Receive(Reply& reply) noexcept {
@@ -113,27 +105,24 @@ class Radio {
     return {};
   }
 
-  [[nodiscard]] static bool Send(
-    Target target, const light::Update& update
-  ) {
-    if (!HasTarget(target)) {
-      return false;
+  [[nodiscard]] static SendResult Send(const Direct& command) {
+    if (!IsOperational() || !IsValid(command)) {
+      return std::unexpected{SendError::Fault};
     }
-    if (target == Target::Single && !EnsurePeer(selected_peer_)) {
-      return false;
+    if (command.address != espnow::kBroadcastMac) {
+      if (const auto peer{EnsurePeer(command.address)}; !peer) {
+        return std::unexpected{peer.error()};
+      }
     }
-    const auto& address{
-      target == Target::All ? espnow::kBroadcastMac : selected_peer_
-    };
-    return Transmit(address, protocol::LightUpdate{update}).has_value();
+    return Transmit(
+      command.address, protocol::LightUpdate{command.update}, command.group_id
+    );
   }
 
   [[nodiscard]] static std::optional<Discovery> Discover(Target target) {
     if (!IsOperational()) {
       return {};
     }
-    // Discovery changes the manual selection only. Register peers on demand.
-    state_ = State::Idle;
     Reply reply{};
     for (std::size_t i{}; i < kReplyDepth && Receive(reply); ++i) {
       // Drop replies left over from an earlier discovery.
@@ -159,30 +148,22 @@ class Radio {
     if (Transport::Overflowed() || result.count == 0) {
       return {};
     }
-    if (target == Target::All) {
-      // The broadcast peer is registered at startup. Replies are diagnostic.
-      state_ = State::All;
-      return result;
-    }
-    if (result.count != 1 || !espnow::IsUnicast(result.addresses.front())) {
+    if (target == Target::Single &&
+        (result.count != 1 || !espnow::IsUnicast(result.addresses.front()))) {
       return {};
     }
-    selected_peer_ = result.addresses.front();
-    state_ = State::Single;
     return result;
   }
 
  private:
   enum class State {
     Uninitialized,
-    Idle,
-    Single,
-    All,
+    Ready,
     Fault
   };
 
   [[nodiscard]] static bool IsOperational() noexcept {
-    return state_ != State::Uninitialized && state_ != State::Fault;
+    return state_ == State::Ready;
   }
 
   // The permanent broadcast peer is independent of this one unicast slot.
@@ -212,14 +193,16 @@ class Radio {
 
   template <protocol::Command T>
   [[nodiscard]] static SendResult Transmit(
-    const espnow::MacAddress& address, const T& command
+    const espnow::MacAddress& address,
+    const T& command,
+    std::uint8_t group_id = protocol::kNoGroup
   ) {
     static_assert(protocol::kMaxPacketLength<T> <= espnow::kMaxPayloadSize);
 
     const auto id{++last_packet_id_};
     std::array<std::uint8_t, protocol::kMaxPacketLength<T>> packet{};
     const auto size{
-      protocol::EncodePacket(packet, id, protocol::kNoGroup, command)
+      protocol::EncodePacket(packet, id, group_id, command)
     };
     if (size == 0) {
       return std::unexpected{SendError::Fault};
@@ -234,7 +217,6 @@ class Radio {
     return id;
   }
 
-  inline static espnow::MacAddress selected_peer_{};
   inline static std::optional<espnow::MacAddress> active_peer_;
   inline static State state_{State::Uninitialized};
   inline static protocol::PacketId last_packet_id_{0xAC00};

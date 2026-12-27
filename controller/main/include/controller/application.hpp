@@ -9,7 +9,7 @@
 
 #include "controller/cue.hpp"
 #include "controller/cue_payload.hpp"
-#include "controller/manual.hpp"
+#include "controller/direct.hpp"
 #include "controller/radio.hpp"
 #include "controller/serial.hpp"
 #include "protocol/go.hpp"
@@ -95,10 +95,6 @@ class Application {
   }
 
   Status Go(protocol::CueKey key) {
-    const auto now{Policy::Now()};
-    if (now < next_command_at_) {
-      return Status::Cooldown;
-    }
     if (cue_.state() == CueState::Preparing) {
       // A reply may have arrived while reading the end of the GO frame.
       ProcessReplies();
@@ -107,7 +103,6 @@ class Application {
     if (!cue_.TakeGo(key)) {
       return Status::Cue;
     }
-    next_command_at_ = now + manual::kCooldown;
     const auto result{Radio::BroadcastGo(key)};
     if (!result) {
       return result.error() == SendError::Fault ? Status::RadioFault : Status::Send;
@@ -115,44 +110,31 @@ class Application {
     return ready ? Status::Ok : Status::BroadcastUnconfirmed;
   }
 
-  Status PrepareFade(Response& reply) {
-    if (!Radio::HasTarget(Target::Single)) {
-      return Status::NoTarget;
+  Status ExecuteDirect(serial::Bytes payload) {
+    const auto command{DecodeDirect(payload)};
+    if (!command) {
+      return Status::InvalidPayload;
     }
-    if (!cue_.Begin(Radio::selected_peer(), manual::kFade)) {
-      return Status::Session;
+    const auto result{Radio::Send(*command)};
+    // A Prepare ACK may arrive during the synchronous Direct send.
+    // Use its reception timestamp before the next retry decision.
+    if (cue_.state() == CueState::Preparing) {
+      ProcessReplies();
     }
-    return CueStatus(reply);
-  }
-
-  Status ExecuteManual(Command input) {
-    const auto steps{manual::Steps(input)};
-    if (steps.empty()) {
-      return Status::Unknown;
-    }
-    const auto target{input == Command::FadeAll ? Target::All : Target::Single};
-    if (!Radio::HasTarget(target)) {
-      return Status::NoTarget;
-    }
-    const auto now{Policy::Now()};
-    if (now < next_command_at_) {
-      return Status::Cooldown;
-    }
-    next_command_at_ = now + manual::kCooldown;
-
-    for (const auto& step : steps) {
-      if (step.delay_ms != 0) {
-        Policy::DelayMs(step.delay_ms);
+    if (!result && result.error() == SendError::Fault) {
+      if (cue_.state() == CueState::Preparing) {
+        cue_.Fail();
       }
-      if (!Radio::Send(target, step.update)) {
-        return Status::Send;
-      }
+      return Status::RadioFault;
     }
-    return Status::Ok;
+    return result ? Status::Ok : Status::Send;
   }
 
   Status Execute(serial::Frame frame, Response& reply) {
     const auto command{static_cast<Command>(frame.opcode)};
+    if (command == Command::Direct) {
+      return ExecuteDirect(frame.payload);
+    }
     if (command == Command::Go) {
       const auto go{protocol::Go::Decode(frame.payload)};
       return go ? Go(go->key) : Status::InvalidPayload;
@@ -186,9 +168,6 @@ class Application {
       }
       return CueStatus(reply);
     }
-    if (command == Command::PrepareFade) {
-      return PrepareFade(reply);
-    }
     if (command == Command::Ping || command == Command::PingAll) {
       cue_.Cancel();
       const auto peers{Radio::Discover(
@@ -204,7 +183,7 @@ class Application {
       }
       return Status::Ok;
     }
-    return ExecuteManual(command);
+    return Status::Unknown;
   }
 
   void Handle(serial::Frame frame) {
@@ -249,7 +228,6 @@ class Application {
   std::array<CueEntry, kMaxCueEntries> staging_{};
   serial::Reader reader_;
   Cue cue_;
-  timing::LocalTime next_command_at_{};
 };
 
 }  // namespace controller

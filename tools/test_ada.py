@@ -25,13 +25,13 @@ class PrepareBenchmarkTests(unittest.TestCase):
         output = io.StringIO()
         with patch.object(ada, "request", side_effect=replies) as request:
             with redirect_stdout(output):
-                ada.benchmark_prepare(1, warmup=1, count=3)
+                ada.benchmark_prepare(1, "02:00:00:00:00:01", warmup=1, count=3)
         self.assertIn("READY 1/3", output.getvalue())
         self.assertIn("UNCONFIRMED 1  FAILED 1", output.getvalue())
         self.assertIn("median 2.847", output.getvalue())
         self.assertIn("retries=3", output.getvalue())
         for call in request.call_args_list:
-            self.assertIn(call.args[1], ("prepare fade", "status"))
+            self.assertIn(call.args[1], ("prepare", "status"))
 
     def test_wrong_cue_rejected(self, _sleep):
         with patch.object(ada, "request", side_effect=[
@@ -39,12 +39,12 @@ class PrepareBenchmarkTests(unittest.TestCase):
             "OK READY 00000002 00000002 1200 1",
         ]):
             with self.assertRaises(OSError):
-                ada.measure_prepare(1)
+                ada.measure_prepare(1, b"cue")
 
     def test_existing_cue_not_replaced(self, _sleep):
         with patch.object(ada, "request", return_value="OK READY 00000002 00000001 0 1") as request:
             with redirect_stdout(io.StringIO()):
-                ada.benchmark_prepare(1)
+                ada.benchmark_prepare(1, "02:00:00:00:00:01")
             request.assert_called_once_with(1, "status")
 
 
@@ -82,7 +82,7 @@ class BinaryUsbTests(unittest.TestCase):
         self.assertEqual(ada.usb.reply("go", b"\x89"), "ERR RADIO_FAULT")
         for command, data in [("ping", b"\0"), ("echo", b"\0\0"),
                               ("go", b"\x02"), ("status", b"\x04" + bytes(20)),
-                              ("prepare fade", b"\x03" + bytes(8))]:
+                              ("prepare", b"\x03" + bytes(8))]:
             with self.assertRaises(OSError):
                 ada.usb.reply(command, data)
 
@@ -170,3 +170,75 @@ class MultiPrepareTests(unittest.TestCase):
                     final[:-3] + bytes([2, 2, 0]), b"\x03" + key + bytes([1, 1, 0])]:
             with self.assertRaises(OSError):
                 ada.usb.reply("status", bad)
+
+
+class DirectTests(unittest.TestCase):
+    mac = "02:02:03:04:05:07"
+
+    def test_wire_layout(self):
+        for target, prefix in [
+            ({"mac": self.mac}, "02020304050700"),
+            ({"group": 1}, "ffffffffffff01"),
+            ({"group": 255}, "ffffffffffffff"),
+            ({"all": True}, "ffffffffffff00"),
+        ]:
+            with self.subTest(target=target):
+                data = ada.usb.encode_direct({**target, "update": {"red": 7}})
+                self.assertEqual(data, bytes.fromhex(prefix + "01000700"))
+                self.assertEqual(ada.usb.decode(ada.usb.encode(12, 1, data)[:-1]),
+                                 (12, 1, data))
+
+    def test_invalid_targets(self):
+        for target in [{}, {"mac": self.mac, "group": 1}, {"group": 0},
+                       {"mac": "FF:FF:FF:FF:FF:FF"}, {"mac": "01:00:00:00:00:01"},
+                       {"group": 256}, {"group": True}, {"all": False}, {"all": 1},
+                       {"all": True, "mac": self.mac}, {"all": True, "group": 1}]:
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                ada.usb.encode_direct({**target, "update": {"red": 42}})
+
+    def test_preview_matches_prepared_fade(self):
+        command = ada.usb.encode_direct({"mac": self.mac, "update": ada.FADE})
+        self.assertEqual(len(command), 63)
+        self.assertEqual(command[7:], ada.fade_cue(self.mac)[7:])
+        self.assertEqual(command[7:18], bytes.fromhex("ff0f 0001 0000 20a10700 00"))
+        self.assertEqual(ada.FADE["brightness"]["to"], 65535)
+        self.assertEqual(ada.FADE["temperature"]["to"], 3000)
+
+    @patch.object(ada.time, "sleep")
+    def test_manual_followups(self, sleep):
+        for command, update in [("cut", ada.OFF), ("to", ada.SHORTEN)]:
+            with patch.object(ada, "request", return_value="OK SENT") as send:
+                self.assertEqual(ada.manual(1, command, self.mac), "OK SENT")
+                self.assertEqual(send.call_count, 2)
+                for call, expected in zip(send.call_args_list, [ada.FADE, update]):
+                    self.assertEqual(call.args, (1, "direct"))
+                    self.assertEqual(call.kwargs["payload"], ada.usb.encode_direct(
+                        {"mac": self.mac, "update": expected}))
+            sleep.assert_called_once_with(0.150)
+            sleep.reset_mock()
+
+    @patch.object(ada.time, "sleep")
+    def test_no_retry_or_followup_after_failure(self, sleep):
+        with patch.object(ada, "request", return_value="ERR SEND") as send:
+            self.assertEqual(ada.manual(1, "to", self.mac), "ERR SEND")
+            self.assertEqual(send.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_failed_direct_preserves_go_key(self):
+        from contextlib import nullcontext
+        commands = ["ping", "prepare fade", "fade", "go", "quit"]
+        replies = ["OK PONG " + self.mac, "OK PREPARING 00000011 00000001",
+                   "ERR SEND", "OK BROADCAST"]
+        with patch("sys.argv", ["ada.py", "port"]), \
+                patch.object(ada, "console", return_value=nullcontext(1)), \
+                patch.object(ada, "handshake"), patch("builtins.input", side_effect=commands), \
+                patch.object(ada, "request", side_effect=replies) as send, \
+                redirect_stdout(io.StringIO()):
+            ada.main()
+        self.assertEqual([call.args[1] for call in send.call_args_list],
+                         ["ping", "prepare", "direct", "go 00000011 00000001"])
+
+    def test_broadcast_shortcut_uses_explicit_broadcast(self):
+        with patch.object(ada, "request", return_value="OK BROADCAST") as send:
+            self.assertEqual(ada.manual(1, "fade all", None), "OK BROADCAST")
+            self.assertEqual(send.call_args.kwargs["payload"][:7], bytes([255] * 6 + [0]))

@@ -8,8 +8,8 @@ MAX_PAYLOAD = 4096
 MAX_RAW = MAX_PAYLOAD + 9
 MAX_ENCODED = MAX_RAW + MAX_RAW // 254 + 1
 COMMANDS = {"echo": 1, "ping": 2, "ping all": 3, "status": 4,
-            "prepare fade": 5, "go": 6, "fade": 7, "fade all": 8,
-            "cut": 9, "to": 10, "prepare": 11}
+            "go": 6, "prepare": 11, "direct": 12}
+BROADCAST = bytes([255]) * 6
 ERRORS = ("UNKNOWN", "INVALID_PAYLOAD", "BUSY", "NO_TARGET", "DISCOVERY",
           "SESSION", "COOLDOWN", "CUE", "SEND", "RADIO_FAULT")
 
@@ -50,6 +50,32 @@ def encode_update(update):
     return struct.pack("<H", operations) + values
 
 
+def unicast(mac):
+    if not isinstance(mac, str) or not re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", mac):
+        raise ValueError("Expected a six-byte MAC address")
+    address = bytes.fromhex(mac.replace(":", ""))
+    if not any(address) or address[0] & 1:
+        raise ValueError("Expected a nonzero unicast MAC")
+    return address
+
+
+def encode_direct(command):
+    if not isinstance(command, dict) or "update" not in command:
+        raise ValueError("Expected a Direct object with an update")
+    target = command.keys() - {"update"}
+    group = 0
+    if target == {"mac"}:
+        address = unicast(command["mac"])
+    elif target == {"group"}:
+        address = BROADCAST
+        group = integer("group", command["group"], 255, 1)
+    elif target == {"all"} and command["all"] is True:
+        address = BROADCAST
+    else:
+        raise ValueError("Choose exactly one target: mac, group or all=true")
+    return address + bytes([group]) + encode_update(command["update"])
+
+
 def encode_cue(entries):
     if not isinstance(entries, list) or not 1 <= len(entries) <= 64:
         raise ValueError("Expected an array of 1..64 receivers")
@@ -58,11 +84,8 @@ def encode_cue(entries):
     for index, entry in enumerate(entries, 1):
         if not isinstance(entry, dict) or entry.keys() != {"mac", "update"}:
             raise ValueError(f"Entry {index} requires mac and update")
-        mac = entry["mac"]
-        if not isinstance(mac, str) or not re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", mac):
-            raise ValueError(f"Invalid MAC in entry {index}")
-        address = bytes.fromhex(mac.replace(":", ""))
-        if address in seen or not any(address) or address[0] & 1:
+        address = unicast(entry["mac"])
+        if address in seen:
             raise ValueError(f"Expected a unique unicast MAC in entry {index}")
         seen.add(address)
         data.extend(address)
@@ -127,9 +150,9 @@ def reply(command, data):
         elif not payload:
             if command == "echo":
                 return "OK ECHO"
-            if command in ("fade", "cut", "to"):
+            if command == "direct":
                 return "OK SENT"
-            if command in ("go", "fade all"):
+            if command == "go":
                 return "OK BROADCAST"
     if command == "go" and status == 1 and not payload:
         return "OK BROADCAST UNCONFIRMED"
@@ -148,7 +171,7 @@ def reply(command, data):
             raise OSError("Invalid cue progress")
         if total > 1:
             progress = f" ready={ready}/{total} unconfirmed={missing}"
-    if command == "status" or (command in ("prepare fade", "prepare") and status == 3):
+    if command == "status" or (command == "prepare" and status == 3):
         lengths = {3: 8, 4: 20, 5: 12, 6: 12}
         if lengths.get(status) == len(payload):
             session, cue = struct.unpack_from("<II", payload)

@@ -21,14 +21,17 @@ using controller::Radio;
 using controller::Reply;
 using controller::SendError;
 using controller::Target;
+using controller::Direct;
 using protocol::CommandId;
 
 constexpr espnow::MacAddress kPeer{2, 2, 3, 4, 5, 6};
 constexpr espnow::MacAddress kOther{2, 2, 3, 4, 5, 7};
 constexpr protocol::CueKey kKey{17, 1};
-constexpr protocol::Prepare kPrepare{
-  kKey, controller::manual::kFade
-};
+constexpr auto kPrepare{[] {
+  protocol::Prepare prepare{.key = kKey};
+  prepare.update.Set(light::Parameter::Red, {.red = 42});
+  return prepare;
+}()};
 
 // Each test gets its own static transport and Radio specialization.
 template <typename Scenario>
@@ -39,6 +42,10 @@ struct FakeTransport {
   inline static unsigned adds{};
   inline static unsigned removals{};
   inline static bool multi{};
+  inline static std::uint8_t last_group{};
+  inline static std::optional<SendError> direct_error;
+  inline static bool drop_prepare{};
+  inline static timing::LocalTime now{};
   inline static bool fail_add{};
   inline static bool fail_remove{};
   inline static std::optional<espnow::MacAddress> active;
@@ -105,7 +112,8 @@ struct FakeTransport {
     const auto header{
       protocol::DecodeHeader(data.first<protocol::kHeaderLength>())
     };
-    if (!header || header->group_id != protocol::kNoGroup) {
+    if (!header || (header->command_id != CommandId::LightUpdate &&
+                    header->group_id != protocol::kNoGroup)) {
       return std::unexpected{SendError::Fault};
     }
     const auto payload{data.subspan(protocol::kHeaderLength)};
@@ -137,6 +145,14 @@ struct FakeTransport {
         break;
       }
       case CommandId::LightUpdate:
+        last_group = header->group_id;
+        if (deferred_reply) {
+          reply = std::exchange(deferred_reply, std::nullopt);
+          now += controller::Preparation::kAckTimeout;
+        }
+        if (direct_error) {
+          return std::unexpected{*direct_error};
+        }
         if (!protocol::LightUpdate::Decode(payload)) {
           return std::unexpected{SendError::Fault};
         }
@@ -159,12 +175,16 @@ struct FakeTransport {
     if (const auto error{std::exchange(next_error, std::nullopt)}) {
       return std::unexpected{*error};
     }
+    if (header->command_id == CommandId::Prepare && drop_prepare) {
+      drop_prepare = false;
+      return {};
+    }
     if (header->command_id == CommandId::Prepare && deferred_status) {
       deferred_reply = Reply{address, header->packet_id, *deferred_status, {}};
     } else if (header->command_id == CommandId::Ping ||
                header->command_id == CommandId::Prepare) {
       const auto source{header->command_id == CommandId::Ping ? kPeer : address};
-      reply = Reply{source, header->packet_id, CommandId::ResponseOk, {}};
+      reply = Reply{source, header->packet_id, CommandId::ResponseOk, now};
     }
     return {};
   }
@@ -187,8 +207,6 @@ void TestRadioRequiresInitialization() {
   TEST_ASSERT_FALSE(Link::BroadcastGo(kKey).has_value());
   TEST_ASSERT_EQUAL_UINT32(0, Transport::sends);
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
-  TEST_ASSERT_FALSE(Link::HasTarget(Target::Single));
-  TEST_ASSERT_FALSE(Link::HasTarget(Target::All));
   TEST_ASSERT_EQUAL_INT(ESP_ERR_INVALID_STATE, Link::Init());
   TEST_ASSERT_EQUAL_UINT32(1, Transport::starts);
 }
@@ -204,15 +222,13 @@ void TestRadioFailureConsumesAttempt() {
   TEST_ASSERT_EQUAL_UINT32(0, Transport::sends);
 }
 
-void TestDiscoveryReplacesSelection() {
-  using Link = Radio<FakeTransport<struct Discovery>>;
+void TestDiscoveryReportsAddressWithoutAddingPeer() {
+  using Transport = FakeTransport<struct Discovery>;
+  using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
-  TEST_ASSERT_TRUE(Link::Discover(Target::Single).has_value());
-  TEST_ASSERT_TRUE(Link::selected_peer() == kPeer);
-  TEST_ASSERT_TRUE(Link::Discover(Target::All).has_value());
-  TEST_ASSERT_FALSE(Link::HasTarget(Target::Single));
-  TEST_ASSERT_TRUE(Link::HasTarget(Target::All));
-  TEST_ASSERT_FALSE(Link::Send(Target::Single, controller::manual::kFade));
+  const auto peers{Link::Discover(Target::Single)};
+  TEST_ASSERT_TRUE(peers && peers->count == 1 && peers->addresses[0] == kPeer);
+  TEST_ASSERT_EQUAL_UINT32(0, Transport::adds);
 }
 
 void TestRadioSendsOnlyEncodedBytes() {
@@ -220,11 +236,11 @@ void TestRadioSendsOnlyEncodedBytes() {
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
   TEST_ASSERT_TRUE(Link::Discover(Target::Single).has_value());
-  TEST_ASSERT_FALSE(Link::Send(Target::Single, light::Update{}));
+  TEST_ASSERT_FALSE(Link::Send(Direct{kPeer, 0, {}}).has_value());
   TEST_ASSERT_EQUAL_UINT32(1, Transport::sends);
   light::Update update;
   update.Set(light::Parameter::Red, {.red = 42});
-  TEST_ASSERT_TRUE(Link::Send(Target::Single, update));
+  TEST_ASSERT_TRUE(Link::Send(Direct{kPeer, 0, update}).has_value());
   TEST_ASSERT_EQUAL_UINT32(2, Transport::sends);
 }
 
@@ -237,7 +253,6 @@ void TestExplicitPrepareReusesPeerWithoutDiscovery() {
   TEST_ASSERT_TRUE(first && second && *first != *second);
   TEST_ASSERT_EQUAL_UINT32(1, Transport::adds);
   TEST_ASSERT_EQUAL_UINT32(0, Transport::removals);
-  TEST_ASSERT_FALSE(Link::HasTarget(Target::Single));
   TEST_ASSERT_TRUE(Link::BroadcastGo(kKey).has_value());
   TEST_ASSERT_EQUAL_UINT32(2, Transport::broadcasts);
 }
@@ -256,15 +271,14 @@ void TestPrepareSwitchesPeerAndReplySource() {
   TEST_ASSERT_EQUAL_UINT32(1, Transport::removals);
 }
 
-void TestManualSelectionSurvivesExplicitPrepare() {
+void TestDirectSwitchesPeerAfterPrepare() {
   using Transport = FakeTransport<struct Manual>;
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
   TEST_ASSERT_TRUE(Link::Discover(Target::Single).has_value());
   TEST_ASSERT_EQUAL_UINT32(0, Transport::adds);
   TEST_ASSERT_TRUE(Link::Send(kOther, kPrepare).has_value());
-  TEST_ASSERT_TRUE(Link::selected_peer() == kPeer);
-  TEST_ASSERT_TRUE(Link::Send(Target::Single, controller::manual::kFade));
+  TEST_ASSERT_TRUE(Link::Send(Direct{kPeer, 0, kPrepare.update}).has_value());
   TEST_ASSERT_TRUE(Transport::last_destination == kPeer);
   TEST_ASSERT_EQUAL_UINT32(2, Transport::adds);
   TEST_ASSERT_EQUAL_UINT32(1, Transport::removals);
@@ -276,7 +290,11 @@ void TestBroadcastsPreserveUnicastPeer() {
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
   TEST_ASSERT_TRUE(Link::Send(kOther, kPrepare).has_value());
   TEST_ASSERT_TRUE(Link::Discover(Target::All).has_value());
-  TEST_ASSERT_TRUE(Link::Send(Target::All, controller::manual::kFade));
+  for (std::uint8_t group : {0, 1, 255}) {
+    const Direct direct{espnow::kBroadcastMac, group, kPrepare.update};
+    TEST_ASSERT_TRUE(Link::Send(direct).has_value());
+    TEST_ASSERT_EQUAL_UINT32(group, Transport::last_group);
+  }
   TEST_ASSERT_TRUE(Transport::last_destination == espnow::kBroadcastMac);
   TEST_ASSERT_TRUE(Link::BroadcastGo(kKey).has_value());
   TEST_ASSERT_TRUE(Link::Send(kOther, kPrepare).has_value());
@@ -361,7 +379,6 @@ void TestGoSurvivesSecondSendFailure() {
   Transport::second_go_error = SendError::Retryable;
   TEST_ASSERT_TRUE(Link::BroadcastGo(kKey).has_value());
   TEST_ASSERT_EQUAL_UINT32(2, Transport::broadcasts);
-  TEST_ASSERT_TRUE(Link::HasTarget(Target::Single));
 }
 
 void TestSecondGoFaultOverridesSuccess() {
@@ -373,7 +390,6 @@ void TestSecondGoFaultOverridesSuccess() {
   const auto result{Link::BroadcastGo(kKey)};
   TEST_ASSERT_TRUE(!result && result.error() == SendError::Fault);
   TEST_ASSERT_EQUAL_UINT32(2, Transport::broadcasts);
-  TEST_ASSERT_FALSE(Link::HasTarget(Target::Single));
 }
 
 namespace usb = controller::serial;
@@ -392,13 +408,11 @@ struct TestPolicy {
   using Radio = controller::Radio<Transport>;
   using Serial = TestPolicy;
 
-  inline static timing::LocalTime now{};
   inline static std::span<const Exchange> script;
   inline static std::uint32_t id{};
   inline static bool waiting{};
 
-  static timing::LocalTime Now() { return now; }
-  static void DelayMs(std::uint32_t) {}
+  static timing::LocalTime Now() { return Transport::now; }
 
   static int Read(std::span<std::uint8_t> bytes, bool) {
     if (script.empty()) {
@@ -415,7 +429,7 @@ struct TestPolicy {
     }
     bytes[0] = 0;
     // Deliver the reply during the final read of GO.
-    if (Transport::deferred_reply) {
+    if (Transport::deferred_reply && script.front().command == Command::Go) {
       Transport::reply = std::exchange(Transport::deferred_reply, std::nullopt);
     }
     return 1;
@@ -457,9 +471,6 @@ struct TestPolicy {
     } else {
       TEST_ASSERT_TRUE(data.empty());
     }
-    if (step.expected == Status::RadioFault) {
-      now += controller::manual::kCooldown;
-    }
     waiting = false;
     script = script.subspan(1);
   }
@@ -473,13 +484,15 @@ struct TestPolicy {
   }
 };
 
+constexpr std::array<std::uint8_t, 11> kSingle{1, 2, 2, 3, 4, 5, 6, 1, 0, 42, 0};
+constexpr std::array<std::uint8_t, 11> kDirect{2, 2, 3, 4, 5, 7, 0, 1, 0, 7, 0};
 constexpr std::array<std::uint8_t, 8> kGoKey{17, 0, 0, 0, 1, 0, 0, 0};
 
 void TestApplicationPreparesAndBroadcastsGo() {
   using Policy = TestPolicy<struct Confirmed>;
   Policy::Run({
     {Command::Ping, Status::Ok},
-    {Command::PrepareFade, Status::Preparing},
+    {Command::Prepare, Status::Preparing, kSingle},
     {Command::Status, Status::Ready},
     {Command::Go, Status::Ok, kGoKey},
     {Command::Status, Status::Idle},
@@ -493,7 +506,7 @@ void TestQueuedConflictBlocksGo() {
   Policy::Transport::deferred_status = CommandId::ResponseConflict;
   Policy::Run({
     {Command::Ping, Status::Ok},
-    {Command::PrepareFade, Status::Preparing},
+    {Command::Prepare, Status::Preparing, kSingle},
     {Command::Go, Status::Cue, kGoKey},
     {Command::Status, Status::Failed},
   });
@@ -505,7 +518,7 @@ void TestQueuedAckConfirmsGo() {
   Policy::Transport::deferred_status = CommandId::ResponseOk;
   Policy::Run({
     {Command::Ping, Status::Ok},
-    {Command::PrepareFade, Status::Preparing},
+    {Command::Prepare, Status::Preparing, kSingle},
     {Command::Go, Status::Ok, kGoKey},
   });
   TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::broadcasts);
@@ -516,7 +529,7 @@ void TestRadioFaultConsumesGo() {
   Policy::Transport::second_go_error = SendError::Fault;
   Policy::Run({
     {Command::Ping, Status::Ok},
-    {Command::PrepareFade, Status::Preparing},
+    {Command::Prepare, Status::Preparing, kSingle},
     {Command::Go, Status::RadioFault, kGoKey},
     {Command::Go, Status::Cue, kGoKey},
     {Command::Status, Status::Idle},
@@ -554,6 +567,88 @@ void TestMultiPrepareAndInvalidReplacement() {
   TEST_ASSERT_EQUAL_UINT32(4, Policy::Transport::sends);
 }
 
+void TestDirectDuringPrepareKeepsAckAndKey() {
+  using Policy = TestPolicy<struct During>;
+  Policy::Transport::deferred_status = CommandId::ResponseOk;
+  Policy::Run({
+    {Command::Prepare, Status::Preparing, kSingle},
+    {Command::Direct, Status::Ok, kDirect},
+    {Command::Status, Status::Ready},
+    {Command::Direct, Status::Ok, kDirect},
+    {Command::Go, Status::Ok, kGoKey},
+    {Command::Direct, Status::Ok, kDirect},
+  });
+  TEST_ASSERT_EQUAL_UINT32(6, Policy::Transport::sends);
+  TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::adds);
+}
+
+void TestFailedDirectDoesNotRetryOrCancelCue() {
+  using Policy = TestPolicy<struct FailedDirect>;
+  Policy::Transport::deferred_status = CommandId::ResponseOk;
+  Policy::Transport::direct_error = SendError::Retryable;
+  Policy::Run({
+    {Command::Prepare, Status::Preparing, kSingle},
+    {Command::Direct, Status::Send, kDirect},
+    {Command::Status, Status::Ready},
+    {Command::Go, Status::Ok, kGoKey},
+  });
+  TEST_ASSERT_EQUAL_UINT32(4, Policy::Transport::sends);
+}
+
+void TestPrepareRetryRestoresPeerAfterDirect() {
+  using Transport = FakeTransport<struct Restore>;
+  using Link = Radio<Transport>;
+  TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
+  static controller::Cue cue{kKey.session_id};
+  TEST_ASSERT_TRUE(cue.Begin(kPeer, kPrepare.update));
+  Transport::drop_prepare = true;
+  TEST_ASSERT_TRUE(cue.TryStartAttempt({}));
+  const auto first{Link::Send(cue.target(), cue.prepare())};
+  TEST_ASSERT_TRUE(first.has_value());
+  cue.Sent(*first, {});
+  const auto direct{Link::Send(Direct{kOther, 0, kPrepare.update})};
+  TEST_ASSERT_TRUE(direct && *direct != *first);
+  cue.HandleReply({kOther, *direct, CommandId::ResponseOk, {}});
+  TEST_ASSERT_TRUE(cue.state() == controller::CueState::Preparing);
+  Transport::now += controller::Preparation::kAckTimeout;
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(Transport::now));
+  const auto retry{Link::Send(cue.target(), cue.prepare())};
+  TEST_ASSERT_TRUE(retry && *retry != *direct);
+  cue.Sent(*retry, Transport::now);
+  Reply ack{};
+  TEST_ASSERT_TRUE(Link::Receive(ack));
+  cue.HandleReply(ack);
+  TEST_ASSERT_TRUE(cue.state() == controller::CueState::Ready);
+  TEST_ASSERT_TRUE(Transport::last_destination == kPeer);
+  TEST_ASSERT_EQUAL_UINT32(3, Transport::adds);
+  TEST_ASSERT_EQUAL_UINT32(2, cue.attempts());
+}
+
+void TestDirectPayloadValidation() {
+  const auto decoded{controller::DecodeDirect(kDirect)};
+  TEST_ASSERT_TRUE(decoded && decoded->address == kOther);
+  TEST_ASSERT_TRUE(decoded->update.transition(light::Parameter::Red).to == 7);
+  for (std::size_t n{}; n < kDirect.size(); ++n) {
+    TEST_ASSERT_FALSE(controller::DecodeDirect(
+      std::span{kDirect}.first(n)
+    ).has_value());
+  }
+  std::array<std::uint8_t, 12> extra{};
+  std::ranges::copy(kDirect, extra.begin());
+  TEST_ASSERT_FALSE(controller::DecodeDirect(extra).has_value());
+  auto bytes{kDirect};
+  bytes[6] = 9;
+  TEST_ASSERT_FALSE(controller::DecodeDirect(bytes).has_value());
+  std::fill_n(bytes.begin(), 6, 255);
+  TEST_ASSERT_TRUE(controller::DecodeDirect(bytes).has_value());
+  bytes[6] = 0;
+  TEST_ASSERT_TRUE(controller::DecodeDirect(bytes).has_value());
+  bytes[0] = 1;
+  TEST_ASSERT_FALSE(controller::DecodeDirect(bytes).has_value());
+  std::fill_n(bytes.begin(), 6, 0);
+  TEST_ASSERT_FALSE(controller::DecodeDirect(bytes).has_value());
+}
+
 void TestMalformedRequestsHaveNoEffect() {
   using Policy = TestPolicy<struct Invalid>;
   constexpr std::array<std::uint8_t, 8> zero{};
@@ -561,7 +656,12 @@ void TestMalformedRequestsHaveNoEffect() {
     {Command::Go, Status::InvalidPayload},
     {Command::Go, Status::InvalidPayload, zero},
     {Command::Ping, Status::InvalidPayload, kGoKey},
-    {Command::FadeAll, Status::InvalidPayload, kGoKey},
+    {Command::Direct, Status::InvalidPayload, kGoKey},
+    {static_cast<Command>(5), Status::Unknown},
+    {static_cast<Command>(7), Status::Unknown},
+    {static_cast<Command>(8), Status::Unknown},
+    {static_cast<Command>(9), Status::Unknown},
+    {static_cast<Command>(10), Status::Unknown},
     {static_cast<Command>(0x70), Status::Unknown},
     {Command::Echo, Status::Ok},
   });
@@ -574,11 +674,11 @@ int RunControllerRadioTests() {
   UNITY_BEGIN();
   RUN_TEST(TestRadioRequiresInitialization);
   RUN_TEST(TestRadioFailureConsumesAttempt);
-  RUN_TEST(TestDiscoveryReplacesSelection);
+  RUN_TEST(TestDiscoveryReportsAddressWithoutAddingPeer);
   RUN_TEST(TestRadioSendsOnlyEncodedBytes);
   RUN_TEST(TestExplicitPrepareReusesPeerWithoutDiscovery);
   RUN_TEST(TestPrepareSwitchesPeerAndReplySource);
-  RUN_TEST(TestManualSelectionSurvivesExplicitPrepare);
+  RUN_TEST(TestDirectSwitchesPeerAfterPrepare);
   RUN_TEST(TestBroadcastsPreserveUnicastPeer);
   RUN_TEST(TestInvalidPrepareTargetPreservesPeer);
   RUN_TEST(TestFailedAddLeavesSlotEmptyForRetry);
@@ -592,6 +692,10 @@ int RunControllerRadioTests() {
   RUN_TEST(TestQueuedAckConfirmsGo);
   RUN_TEST(TestRadioFaultConsumesGo);
   RUN_TEST(TestMultiPrepareAndInvalidReplacement);
+  RUN_TEST(TestDirectDuringPrepareKeepsAckAndKey);
+  RUN_TEST(TestFailedDirectDoesNotRetryOrCancelCue);
+  RUN_TEST(TestPrepareRetryRestoresPeerAfterDirect);
+  RUN_TEST(TestDirectPayloadValidation);
   RUN_TEST(TestMalformedRequestsHaveNoEffect);
   return UNITY_END();
 }

@@ -51,9 +51,9 @@ def unique_fields(pairs):
     return result
 
 
-def load_cue(path):
+def load_json(path):
     with open(os.path.expanduser(path), encoding="utf-8") as file:
-        return usb.encode_cue(json.load(file, object_pairs_hook=unique_fields))
+        return json.load(file, object_pairs_hook=unique_fields)
 
 
 def request(fd, command, timeout=4.0, *, payload=b""):
@@ -96,7 +96,10 @@ def request(fd, command, timeout=4.0, *, payload=b""):
             response = usb.decode(pending)
             pending.clear()
             if response and response[:2] == (opcode | 0x80, tag):
-                return usb.reply(name, response[2])
+                result = usb.reply(name, response[2])
+                if name == "direct" and result == "OK SENT" and payload.startswith(usb.BROADCAST):
+                    return "OK BROADCAST"
+                return result
     raise TimeoutError("No matching reply. Outcome unknown. No retry.")
 
 
@@ -148,8 +151,30 @@ def print_stats(label, samples):
           f"max {samples[-1]:.3f}")
 
 
-def measure_prepare(fd):
-    result = request(fd, "prepare fade")
+OFF = dict(red=0, green=0, blue=0, white=0, temperature=3000, brightness=65535)
+FADE = {name: {"from": 256 if name == "red" else value, "to": value,
+               "duration_us": 500_000} for name, value in OFF.items()}
+SHORTEN = {name: {"to": value, "duration_us": 150_000} for name, value in OFF.items()}
+
+
+def fade_cue(mac):
+    return usb.encode_cue([{"mac": mac, "update": FADE}])
+
+
+def manual(fd, command, mac):
+    target = {"all": True} if command == "fade all" else {"mac": mac}
+    first = usb.encode_direct({**target, "update": FADE})
+    result = request(fd, "direct", payload=first)
+    if command not in ("cut", "to") or result != "OK SENT":
+        return result
+    follow_up = OFF if command == "cut" else SHORTEN
+    payload = usb.encode_direct({**target, "update": follow_up})
+    time.sleep(0.150)
+    return request(fd, "direct", payload=payload)
+
+
+def measure_prepare(fd, payload):
+    result = request(fd, "prepare", payload=payload)
     if not result.startswith("OK PREPARING "):
         raise OSError(f"Prepare failed: {result}")
     key = result.removeprefix("OK PREPARING ")
@@ -170,14 +195,15 @@ def measure_prepare(fd):
     return state, None if latency == "-" else int(latency), int(attempts)
 
 
-def benchmark_prepare(fd, warmup=10, count=500):
+def benchmark_prepare(fd, mac, warmup=10, count=500):
     if request(fd, "status") != "OK IDLE":
         print("Controller not idle. A new ping cancels the current cue.")
         return
 
+    payload = fade_cue(mac)
     print(f"{warmup} warm-ups, then {count} sequential prepares. No GO.")
     for i in range(warmup):
-        state, _, _ = measure_prepare(fd)
+        state, _, _ = measure_prepare(fd, payload)
         if state != "READY":
             raise OSError(f"Warm-up {i + 1}: {state}")
 
@@ -185,7 +211,7 @@ def benchmark_prepare(fd, warmup=10, count=500):
     outcomes = Counter()
     attempts = Counter()
     for _ in range(count):
-        state, latency_us, sends = measure_prepare(fd)
+        state, latency_us, sends = measure_prepare(fd, payload)
         outcomes[state] += 1
         attempts[sends] += 1
         if state == "READY":
@@ -210,71 +236,79 @@ def main():
         print("Checking ADA USB connection...")
         handshake(fd)
         print("Ready. echo, bench, bench idle, bench prepare, ping, fade, cut, to, quit")
-        print("Broadcast test: ping all, fade all. Check MACs before lighting.")
+        print("Direct: direct FILE.json. Broadcast test: ping all, fade all.")
         print("Cue: prepare FILE.json or prepare fade after ping, then status and go.")
         print("Final status includes latency (us), attempts and multi-receiver progress.")
         print("GO broadcasts even without a confirmed ACK. Check status first.")
-        selected = None
+        mac = None
+        all_selected = False
         key = None
         while True:
             command = input("ada> ").strip()
             if command == "quit":
                 return
             if command == "bench prepare":
-                if selected != "ping" or key is not None:
+                if mac is None or key is not None:
                     print("Run ping first and check the receiver MAC.")
                     continue
-                benchmark_prepare(fd)
-                selected = None
+                benchmark_prepare(fd, mac)
+                mac = None
                 continue
             if command in ("bench", "bench idle"):
                 benchmark(fd, idle=command == "bench idle")
                 continue
             payload = b""
-            if command.startswith("prepare ") and command != "prepare fade":
-                try:
-                    payload = load_cue(command.split(maxsplit=1)[1])
-                except (ValueError, OSError) as error:
-                    print(f"Invalid cue: {error}. Nothing sent. Previous cue unchanged.")
-                    continue
-                command = "prepare"
-            if command not in ("prepare", "echo", "ping", "ping all", "fade", "cut", "to",
-                               "fade all", "prepare fade", "status", "go"):
-                print("Unknown command")
-                continue
-            if command in ("fade", "cut", "to", "prepare fade") and selected != "ping":
+            if command in ("fade", "cut", "to", "prepare fade") and mac is None:
                 print("Run ping first")
                 continue
-            if command == "fade all" and selected != "ping all":
+            if command == "fade all" and not all_selected:
                 print("Run ping all first")
                 continue
-            start = time.monotonic()
+            if command == "prepare fade":
+                command, payload = "prepare", fade_cue(mac)
+            elif command.startswith(("prepare ", "direct ")):
+                command, path = command.split(maxsplit=1)
+                try:
+                    document = load_json(path)
+                    encode = usb.encode_direct if command == "direct" else usb.encode_cue
+                    payload = encode(document)
+                except (ValueError, OSError) as error:
+                    print(f"Invalid {command}: {error}. Nothing sent. Previous cue unchanged.")
+                    continue
+            elif command not in ("echo", "ping", "ping all", "fade", "cut", "to",
+                                 "fade all", "status", "go"):
+                print("Unknown command")
+                continue
             if command == "go" and key is None:
                 print("Run prepare first")
                 continue
-            result = request(fd, f"go {key}" if command == "go" else command, payload=payload)
+            start = time.monotonic()
+            if command in ("fade", "fade all", "cut", "to"):
+                result = manual(fd, command, mac)
+            else:
+                name = f"go {key}" if command == "go" else command
+                result = request(fd, name, payload=payload)
             print(f"{result}  {(time.monotonic() - start) * 1000:.1f} ms")
             if result == "ERR RADIO_FAULT":
                 key = None
-                selected = None
-                print("GO may have fired. Do not retry. Reset the S3 and reconnect.")
+                mac = None
+                all_selected = False
+                print("Radio fault. Outcome unknown. Reset the S3 and reconnect.")
                 continue
             if result == "ERR BUSY":
                 continue
-            if command in ("prepare", "prepare fade") and result.startswith("OK PREPARING "):
+            if command == "prepare" and result.startswith("OK PREPARING "):
                 key = result.removeprefix("OK PREPARING ")
-            elif command == "go" and result != "ERR COOLDOWN":
+            elif command == "go":
                 key = None
                 if result.endswith(" UNCONFIRMED"):
                     print("Warning: GO sent without a confirmed Prepare.")
             elif command in ("ping", "ping all"):
                 key = None
-                selected = command if result.startswith("OK ") else None
-                if selected == "ping all":
+                mac = result.split()[2] if result.startswith("OK PONG ") else None
+                all_selected = result.startswith("OK ALL ")
+                if all_selected:
                     print("fade all reaches ALL active receivers, even silent ones.")
-            elif result in ("ERR SEND", "ERR NO_TARGET"):
-                key = None
-                selected = None
 
 
 if __name__ == "__main__":

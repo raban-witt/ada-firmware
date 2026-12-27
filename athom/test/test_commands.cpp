@@ -1,72 +1,18 @@
 #include <unity.h>
 
 #include "athom/output.hpp"
-#include "controller/manual.hpp"
+#include "test_updates.hpp"
 #include "light/engine.hpp"
 #include "tests.hpp"
 
 namespace tests {
 namespace {
 
-using controller::manual::kFade;
-using controller::manual::kOff;
-using controller::manual::kShorten;
-using controller::manual::Steps;
-
+using updates::kFade;
+using updates::kOff;
+using updates::kShorten;
 void StartFade(light::Engine& engine) {
   engine.Apply(kFade, 0);
-}
-
-using controller::serial::Command;
-
-void TestUnknownCommandCannotLight() {
-  TEST_ASSERT_TRUE(Steps(static_cast<Command>(0)).empty());
-  TEST_ASSERT_TRUE(Steps(static_cast<Command>(255)).empty());
-}
-
-void TestNoImplicitLightCommand() {
-  TEST_ASSERT_TRUE(Steps(Command::Ping).empty());
-  TEST_ASSERT_TRUE(Steps(Command::PrepareFade).empty());
-  TEST_ASSERT_TRUE(Steps(Command::Go).empty());
-}
-
-void TestManualFadeStartsOnce() {
-  const auto steps{Steps(Command::Fade)};
-  TEST_ASSERT_EQUAL_UINT32(1, steps.size());
-  TEST_ASSERT_EQUAL_UINT32(0, steps[0].delay_ms);
-  TEST_ASSERT_TRUE(steps[0].update == kFade);
-}
-
-void TestBroadcastFadeIsOneBoundedStep() {
-  const auto steps{Steps(Command::FadeAll)};
-  TEST_ASSERT_EQUAL_UINT32(1, steps.size());
-  TEST_ASSERT_EQUAL_UINT32(0, steps[0].delay_ms);
-  TEST_ASSERT_TRUE(steps[0].update == kFade);
-  const auto& red{kFade.transition(light::Parameter::Red)};
-  TEST_ASSERT_EQUAL_UINT16(0, red.to);
-  TEST_ASSERT_EQUAL_UINT32(500'000, red.duration);
-}
-
-void TestBroadcastRequiresExactCommand() {
-  TEST_ASSERT_TRUE(Steps(Command::PingAll).empty());
-  TEST_ASSERT_TRUE(Steps(Command::Status).empty());
-  TEST_ASSERT_TRUE(Steps(Command::Echo).empty());
-}
-
-void TestManualCutSendsOff() {
-  const auto steps{Steps(Command::Cut)};
-  TEST_ASSERT_EQUAL_UINT32(2, steps.size());
-  TEST_ASSERT_TRUE(steps[0].update == kFade);
-  TEST_ASSERT_EQUAL_UINT32(150, steps[1].delay_ms);
-  TEST_ASSERT_TRUE(steps[1].update == kOff);
-}
-
-void TestManualToShortensFade() {
-  const auto steps{Steps(Command::To)};
-  TEST_ASSERT_EQUAL_UINT32(2, steps.size());
-  TEST_ASSERT_TRUE(steps[0].update == kFade);
-  TEST_ASSERT_EQUAL_UINT32(150, steps[1].delay_ms);
-  TEST_ASSERT_TRUE(steps[1].update == kShorten);
 }
 
 void TestRedFadeWithoutFollowUp() {
@@ -120,13 +66,6 @@ void TestFollowUpsCannotLightDarkReceiver() {
 int RunAthomCommandTests() {
   UNITY_BEGIN();
 
-  RUN_TEST(TestUnknownCommandCannotLight);
-  RUN_TEST(TestNoImplicitLightCommand);
-  RUN_TEST(TestManualFadeStartsOnce);
-  RUN_TEST(TestBroadcastFadeIsOneBoundedStep);
-  RUN_TEST(TestBroadcastRequiresExactCommand);
-  RUN_TEST(TestManualCutSendsOff);
-  RUN_TEST(TestManualToShortensFade);
   RUN_TEST(TestRedFadeWithoutFollowUp);
   RUN_TEST(TestSetInterruptsFade);
   RUN_TEST(TestFadeToContinuesFromCurrentLevel);

@@ -23,7 +23,7 @@ outcome unknown. Never automatically repeat a lighting command or GO.
 
 ## Commands and replies
 
-Only Prepare and GO take a payload. GO takes a CueKey
+Only Direct, Prepare and GO take a payload. GO takes a CueKey
 (nonzero session ID and nonzero cue ID, both uint32). Every response
 starts with a one-byte status. Extra bytes are listed below.
 
@@ -33,13 +33,9 @@ starts with a one-byte status. Extra bytes are listed below.
 | 02 | ping | 00 and one six-byte MAC in address order |
 | 03 | ping all | 00 and one to eight consecutive MAC addresses |
 | 04 | status | Cue status below |
-| 05 | prepare fade | 03 and CueKey |
 | 06 | go | 00 if ready, 01 if sent without confirmation |
-| 07 | fade | 00 |
-| 08 | fade all | 00 |
-| 09 | cut | 00 |
-| 0A | to | 00 |
 | 0B | prepare FILE.json | 03 and CueKey |
+| 0C | direct FILE.json | 00 on send success |
 
 | Cue status (hex) | Fields after status |
 |---|---|
@@ -53,6 +49,45 @@ Only status queries (04) append three uint8 counters to every non-idle
 result, in order of total receivers, confirmed receivers and receivers
 that exhausted their retries. A failed receiver is not counted as confirmed
 or unconfirmed. The CLI hides these counters for a single receiver.
+
+## Send a direct update
+
+Use one JSON object. Set exactly one destination and supply the same update
+fields as for Prepare. Replace the example address with the actual receiver
+MAC. No discovery is required for explicit commands.
+
+```json
+{"mac": "02:00:00:00:00:01", "update": {"red": 0}}
+```
+
+```json
+{"group": 3, "update": {"brightness": 32768}}
+```
+
+```json
+{"all": true, "update": {"red": 0, "green": 0, "blue": 0, "white": 0}}
+```
+
+Opcode 0C carries a six-byte destination MAC, one group byte and exactly
+one compact update (11..63 payload bytes). Unicast requires a nonzero
+individual address and group 0. For a group use the broadcast MAC and
+group 1..255. Broadcast with group 0 reaches every active receiver.
+The receiver uses its existing group membership filter.
+
+The controller sends once. Success reports transport completion only.
+There is no Direct application ACK or automatic resend. A send failure
+does not cancel an existing cue. A fatal radio fault requires a reset.
+
+Direct is accepted even while preparing. The controller serializes radio
+sends, so a Direct transmission can delay the next attempt. An incoming
+Prepare ACK is evaluated by reception time. Direct never consumes the cue
+key. GO applies the prepared update to the then-current state, using the
+explicit start of a transition when one was supplied.
+
+The CLI remembers the address from ping for fade, cut, to and prepare fade.
+Use ping all before the fade all shortcut. The host waits 150 ms after the
+first successful Direct reply before sending a cut or to follow-up.
+There is no controller cooldown. Opcodes 05 and 07..0A are retired.
 
 ## Prepare a cue
 

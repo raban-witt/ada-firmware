@@ -22,13 +22,10 @@ enum class Command : std::uint8_t {
   Ping = 2,
   PingAll = 3,
   Status = 4,
-  PrepareFade = 5,
+  // 5 and 7..10 were manual test sequences. Keep them reserved.
   Go = 6,
-  Fade = 7,
-  FadeAll = 8,
-  Cut = 9,
-  To = 10,
   Prepare = 11,
+  Direct = 12,
 };
 
 enum class Status : std::uint8_t {

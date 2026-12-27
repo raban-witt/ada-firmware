@@ -6,7 +6,7 @@
 #include <unity.h>
 
 #include "controller/cue.hpp"
-#include "controller/manual.hpp"
+#include "test_updates.hpp"
 #include "controller/preparation.hpp"
 #include "espnow/types.hpp"
 #include "tests.hpp"
@@ -24,7 +24,7 @@ constexpr timing::LocalTime kStart{};
 constexpr auto kDeadline{kStart + Preparation::kAckTimeout};
 constexpr auto kBefore{kDeadline - timing::Duration{1}};
 
-constexpr auto kUpdate{controller::manual::kFade};
+constexpr auto kUpdate{updates::kFade};
 
 // Reuse one buffer off the target test task's stack.
 Cue& NewCue(protocol::SessionId session) {
@@ -46,7 +46,7 @@ void TestPreparedFadeMatchesManualCommand() {
   TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
   TEST_ASSERT_TRUE(cue.target() == kPeer);
   const auto& update{cue.prepare().update};
-  TEST_ASSERT_TRUE(update == controller::manual::kFade);
+  TEST_ASSERT_TRUE(update == updates::kFade);
   TEST_ASSERT_TRUE(update.mask() == light::Parameter::All);
   const auto& red{update.transition(light::Parameter::Red)};
   TEST_ASSERT_TRUE(red.from == 256);
@@ -177,7 +177,7 @@ void TestCancelKeepsKeySequence() {
 }
 
 constexpr espnow::MacAddress kOther{2, 2, 3, 4, 5, 7};
-constexpr auto kOff{controller::manual::kOff};
+constexpr auto kOff{updates::kOff};
 constexpr std::array kPair{CueEntry{kPeer, kUpdate}, CueEntry{kOther, kOff}};
 
 void TestSharedKeyAndOwnedUpdates() {

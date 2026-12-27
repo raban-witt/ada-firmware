@@ -5,8 +5,6 @@
 #include <span>
 
 #include <esp_err.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 
 #include "controller/radio.hpp"
 #include "espnow/types.hpp"
@@ -45,10 +43,6 @@ struct ControllerPolicy {
 
   [[nodiscard]] static timing::LocalTime Now() noexcept {
     return timing::Now();
-  }
-
-  static void DelayMs(std::uint32_t ms) noexcept {
-    vTaskDelay(pdMS_TO_TICKS(ms));
   }
 };
 
