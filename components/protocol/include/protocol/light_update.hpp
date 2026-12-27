@@ -65,20 +65,20 @@ constexpr void EncodeLightUpdate(
   std::span<std::uint8_t, kLightUpdateLength> bytes,
   const light::Update& update
 ) noexcept {
-  assert(light::IsValidMask(update.Mask()));
-  bytes[0] = std::to_underlying(update.Mask());
+  assert(light::IsValidMask(update.mask()));
+  bytes[0] = std::to_underlying(update.mask());
   bytes[1] = 0;
 
   auto data{bytes.subspan(2)};
   for (const auto parameter : detail::kParameterOrder) {
     const auto record{data.first<detail::kTransitionLength>()};
     data = data.subspan(detail::kTransitionLength);
-    if (!light::Contains(update.Mask(), parameter)) {
+    if (!light::Contains(update.mask(), parameter)) {
       std::ranges::fill(record, 0);
       continue;
     }
 
-    const auto& value{update.Get(parameter)};
+    const auto& value{update.transition(parameter)};
     if (value.from) {
       bytes[1] |= std::to_underlying(parameter);
     }

@@ -24,12 +24,12 @@ void TestGetByParameter() {
   Update update;
   update.Set(Parameter::All, State{1, 2, 3, 4, 5000, 6});
 
-  TEST_ASSERT_EQUAL_UINT16(1, update.Get(Parameter::Red).to);
-  TEST_ASSERT_EQUAL_UINT16(2, update.Get(Parameter::Green).to);
-  TEST_ASSERT_EQUAL_UINT16(3, update.Get(Parameter::Blue).to);
-  TEST_ASSERT_EQUAL_UINT16(4, update.Get(Parameter::White).to);
-  TEST_ASSERT_EQUAL_UINT16(5000, update.Get(Parameter::Temperature).to);
-  TEST_ASSERT_EQUAL_UINT16(6, update.Get(Parameter::Brightness).to);
+  TEST_ASSERT_EQUAL_UINT16(1, update.transition(Parameter::Red).to);
+  TEST_ASSERT_EQUAL_UINT16(2, update.transition(Parameter::Green).to);
+  TEST_ASSERT_EQUAL_UINT16(3, update.transition(Parameter::Blue).to);
+  TEST_ASSERT_EQUAL_UINT16(4, update.transition(Parameter::White).to);
+  TEST_ASSERT_EQUAL_UINT16(5000, update.transition(Parameter::Temperature).to);
+  TEST_ASSERT_EQUAL_UINT16(6, update.transition(Parameter::Brightness).to);
 }
 
 void TestAssignReplacesOneTransition() {
@@ -45,9 +45,9 @@ void TestAssignReplacesOneTransition() {
   update.Assign(Parameter::Red, {.duration = 0, .from = 15, .to = 42});
 
   const light::Transition immediate{.to = 42};
-  TEST_ASSERT_TRUE(update.Mask() == (Parameter::Red | Parameter::Brightness));
-  TEST_ASSERT_TRUE(update.Get(Parameter::Red) == immediate);
-  TEST_ASSERT_TRUE(update.Get(Parameter::Brightness) == fade);
+  TEST_ASSERT_TRUE(update.mask() == (Parameter::Red | Parameter::Brightness));
+  TEST_ASSERT_TRUE(update.transition(Parameter::Red) == immediate);
+  TEST_ASSERT_TRUE(update.transition(Parameter::Brightness) == fade);
   Engine engine;
   engine.Apply(update, kStart);
   const auto state{engine.StateAt(kStart + kSecond / 2)};
@@ -66,7 +66,7 @@ void TestEmptyUpdatePreservesRunningFade() {
   );
 
   const Update update{};
-  TEST_ASSERT_TRUE(update.Mask() == Parameter::None);
+  TEST_ASSERT_TRUE(update.mask() == Parameter::None);
   engine.Apply(update, kStart + kSecond / 2);
 
   TEST_ASSERT_EQUAL_UINT16(3000, engine.StateAt(kStart + 3 * kSecond / 4).red);
@@ -82,7 +82,7 @@ void TestSetReplacesOnlySelectedTransitions() {
     Easing::Linear
   );
   update.Set(Parameter::Red | Parameter::White, State{.red = 1, .white = 2});
-  TEST_ASSERT_TRUE(update.Mask() == Parameter::Rgbw);
+  TEST_ASSERT_TRUE(update.mask() == Parameter::Rgbw);
 
   Engine engine;
   engine.Apply(update, kStart);

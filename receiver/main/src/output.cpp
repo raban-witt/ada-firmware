@@ -187,7 +187,7 @@ esp_err_t Init() noexcept {
 esp_err_t Start() {
   ESP_RETURN_ON_ERROR(frame_timer.Init(), kTag, "Timer initialization failed");
 
-  output_queue.Init();
+  ESP_RETURN_ON_ERROR(output_queue.Init(), kTag, "Output queue init failed");
 
   if (xTaskCreatePinnedToCore(
         OutputTask,

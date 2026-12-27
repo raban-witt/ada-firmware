@@ -1,9 +1,9 @@
 #pragma once
 
-#include <cstdlib>
 #include <type_traits>
 #include <utility>
 
+#include <esp_err.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 
@@ -14,16 +14,13 @@ class Queue {
  public:
   Queue() noexcept = default;
 
-  void Init() noexcept {
+  [[nodiscard]] esp_err_t Init() noexcept {
     if (handle_) {
-      std::abort();
+      return ESP_ERR_INVALID_STATE;
     }
 
     handle_ = xQueueCreate(N, sizeof(T));
-
-    if (!handle_) {
-      std::abort();
-    }
+    return handle_ ? ESP_OK : ESP_ERR_NO_MEM;
   }
 
   ~Queue() noexcept {

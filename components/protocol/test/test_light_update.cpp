@@ -47,7 +47,7 @@ void TestLightUpdateIgnoresUnusedStart() {
   Bytes bytes{1, 0, 0x34, 0x12, 42, 0, 1};
   const auto decoded{DecodeLightUpdate(bytes)};
   TEST_ASSERT_TRUE(decoded.has_value());
-  TEST_ASSERT_FALSE(decoded->Get(Parameter::Red).from.has_value());
+  TEST_ASSERT_FALSE(decoded->transition(Parameter::Red).from.has_value());
 
   Bytes canonical{};
   EncodeLightUpdate(canonical, *decoded);
@@ -60,8 +60,8 @@ void TestLightUpdateDistinguishesZeroFromImplicitStart() {
   const Bytes bytes{3, 1, 0, 0, 42, 0, 1, 0, 0, 0, 0, 0, 0, 42, 0, 1};
   const auto decoded{DecodeLightUpdate(bytes)};
   TEST_ASSERT_TRUE(decoded.has_value());
-  TEST_ASSERT_TRUE(decoded->Get(Parameter::Red).from == 0);
-  TEST_ASSERT_FALSE(decoded->Get(Parameter::Green).from.has_value());
+  TEST_ASSERT_TRUE(decoded->transition(Parameter::Red).from == 0);
+  TEST_ASSERT_FALSE(decoded->transition(Parameter::Green).from.has_value());
 
   Bytes encoded{};
   EncodeLightUpdate(encoded, *decoded);

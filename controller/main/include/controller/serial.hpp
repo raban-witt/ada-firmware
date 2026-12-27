@@ -1,10 +1,31 @@
 #pragma once
 
 #include <array>
+#include <charconv>
 #include <optional>
 #include <string_view>
 
+#include "protocol/cue_key.hpp"
+
 namespace controller::serial {
+
+// Fixed-width hex keeps even a tagged GO inside the existing 32-byte line.
+[[nodiscard]] inline std::optional<protocol::CueKey>
+ParseGo(std::string_view command) noexcept {
+  if (command.size() != 20 || !command.starts_with("go ") || command[11] != ' ') {
+    return {};
+  }
+  protocol::CueKey key{};
+  const auto* start{command.data() + 3};
+  const auto session{std::from_chars(start, start + 8, key.session_id, 16)};
+  const auto cue{std::from_chars(start + 9, start + 17, key.cue_id, 16)};
+  if (session.ec != std::errc{} || session.ptr != start + 8 ||
+      cue.ec != std::errc{} || cue.ptr != start + 17 || !protocol::IsValid(key)) {
+    return {};
+  }
+  return key;
+}
+
 
 struct Request {
   std::string_view tag;

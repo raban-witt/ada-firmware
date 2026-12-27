@@ -235,8 +235,7 @@ extern "C" void app_main() {
   timer.name = "pulse_cutoff";
   ready = can_return && esp_timer_create(&timer, &cutoff) == ESP_OK;
   if (ready) {
-    packets.Init();
-    radio_ready = esp_now_init() == ESP_OK &&
+    radio_ready = packets.Init() == ESP_OK && esp_now_init() == ESP_OK &&
                   esp_now_register_recv_cb(Receive) == ESP_OK;
   }
   if (!StartServer() && can_return) {

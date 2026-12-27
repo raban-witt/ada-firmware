@@ -1,0 +1,111 @@
+#pragma once
+
+#include <chrono>
+#include <limits>
+#include <optional>
+
+#include "controller/reply.hpp"
+#include "protocol/prepare.hpp"
+#include "timing/time.hpp"
+
+namespace controller {
+
+enum class CueState {
+  Idle,
+  Preparing,
+  Ready,
+  Unconfirmed,
+  Failed
+};
+
+class Cue {
+ public:
+  static constexpr unsigned kMaxAttempts{3};
+  static constexpr auto kAckTimeout{std::chrono::milliseconds{50}};
+
+  explicit constexpr Cue(protocol::SessionId session)
+    : prepare_{{session, 0}, {}} {}
+
+  [[nodiscard]] CueState state() const noexcept {
+    return state_;
+  }
+
+  [[nodiscard]] const protocol::Prepare& prepare() const noexcept {
+    return prepare_;
+  }
+
+  [[nodiscard]] bool Begin(Address target, const light::Update& update) noexcept {
+    auto& key{prepare_.key};
+    if (state_ == CueState::Preparing || !key.session_id ||
+        key.cue_id == std::numeric_limits<protocol::CueId>::max() ||
+        !light::IsValidMask(update.mask())) {
+      return false;
+    }
+    ++key.cue_id;
+    prepare_.update = update;
+    target_ = target;
+    attempts_ = 0;
+    pending_packet_id_.reset();
+    state_ = CueState::Preparing;
+    return true;
+  }
+
+  // The radio serializes sends. ACKs arriving during TX are queued.
+  void Sent(protocol::PacketId id, timing::LocalTime now) noexcept {
+    ++attempts_;
+    pending_packet_id_ = id;
+    deadline_ = now + kAckTimeout;
+  }
+
+  void SendFailed() noexcept {
+    ++attempts_;
+    pending_packet_id_.reset();
+  }
+
+  void HandleReply(const Reply& reply) noexcept {
+    if (state_ != CueState::Preparing || reply.source != target_ ||
+        pending_packet_id_ != reply.packet_id || reply.received_at >= deadline_ ||
+        !protocol::IsResponse(reply.status)) {
+      return;
+    }
+    state_ = reply.status == protocol::CommandId::ResponseOk
+               ? CueState::Ready
+               : CueState::Failed;
+  }
+
+  // Expire the current attempt and request at most one send per poll.
+  [[nodiscard]] bool PollPrepare(timing::LocalTime now) noexcept {
+    if (state_ != CueState::Preparing || (pending_packet_id_ && now < deadline_)) {
+      return false;
+    }
+    pending_packet_id_.reset();
+    if (attempts_ >= kMaxAttempts) {
+      state_ = CueState::Unconfirmed;
+      return false;
+    }
+    return true;
+  }
+
+  void Fail() noexcept { state_ = CueState::Failed; }
+  void Cancel() noexcept { state_ = CueState::Idle; }
+
+  // Consume before transmission. An ambiguous send must never rearm a GO.
+  [[nodiscard]] bool TakeGo(protocol::CueKey key) noexcept {
+    if (key != prepare_.key || state_ == CueState::Idle ||
+        state_ == CueState::Failed) {
+      return false;
+    }
+    Cancel();
+    return true;
+  }
+
+ private:
+  protocol::Prepare prepare_;
+  Address target_{};
+  CueState state_{CueState::Idle};
+  unsigned attempts_{};
+  std::optional<protocol::PacketId> pending_packet_id_;
+  timing::LocalTime deadline_{};
+};
+
+}  // namespace controller

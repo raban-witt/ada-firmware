@@ -17,14 +17,13 @@ class CueSlot {
  public:
   [[nodiscard]] constexpr PrepareResult
   Prepare(protocol::CueKey key, const light::Update& update) noexcept {
-    if (!protocol::IsValid(key) || !light::IsValidMask(update.Mask()) ||
+    if (!protocol::IsValid(key) || !light::IsValidMask(update.mask()) ||
         key < last_accepted_key_) {
       return PrepareResult::Conflict;
     }
     if (key == last_accepted_key_) {
-      return prepared_update_ && *prepared_update_ == update
-               ? PrepareResult::Duplicate
-               : PrepareResult::Conflict;
+      return prepared_update_ == update ? PrepareResult::Duplicate
+                                        : PrepareResult::Conflict;
     }
 
     last_accepted_key_ = key;

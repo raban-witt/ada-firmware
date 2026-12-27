@@ -57,7 +57,7 @@ class Update {
     mask_ = mask_ | parameter;
   }
 
-  [[nodiscard]] constexpr const Transition& Get(
+  [[nodiscard]] constexpr const Transition& transition(
     Parameter parameter
   ) const noexcept {
     return transitions_[IndexOf(parameter)];
@@ -65,7 +65,7 @@ class Update {
 
   constexpr bool operator==(const Update&) const = default;
 
-  [[nodiscard]] constexpr Parameter Mask() const noexcept {
+  [[nodiscard]] constexpr Parameter mask() const noexcept {
     return mask_;
   }
 

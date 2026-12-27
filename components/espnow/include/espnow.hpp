@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <span>
 
+#include <esp_err.h>
 #include <esp_now.h>
 
 namespace espnow {
@@ -28,8 +29,8 @@ struct ReceivedPacket {
   }
 };
 
-void InitWifi();
-void InitEspNow();
+[[nodiscard]] esp_err_t InitWifi() noexcept;
+[[nodiscard]] esp_err_t InitEspNow() noexcept;
 
 [[nodiscard]] bool CopyReceivedPacket(
   const esp_now_recv_info_t* info,

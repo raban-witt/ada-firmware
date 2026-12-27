@@ -16,6 +16,7 @@ using PacketId = std::uint16_t;
 inline constexpr std::uint8_t kNoGroup{0};
 inline constexpr std::size_t kHeaderLength{4};
 using Header = std::array<std::uint8_t, kHeaderLength>;
+using HeaderView = std::span<const std::uint8_t, kHeaderLength>;
 
 enum class CommandId : std::uint8_t {
   Ping = 0x00,
@@ -73,7 +74,7 @@ constexpr void EncodeHeader(
 }
 
 [[nodiscard]] constexpr std::optional<HeaderDescriptor> DecodeHeader(
-  std::span<const std::uint8_t, kHeaderLength> header
+  HeaderView header
 ) noexcept {
   const auto id{static_cast<CommandId>(header[3])};
   const auto group{ExtractGroupId(header)};

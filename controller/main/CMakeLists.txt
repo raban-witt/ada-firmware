@@ -1,13 +1,16 @@
 idf_component_register(
     SRCS
+        "src/application.cpp"
         "src/main.cpp"
         "src/radio.cpp"
+        "src/radio_factory.cpp"
+        "src/session.cpp"
     PRIV_INCLUDE_DIRS "include"
     PRIV_REQUIRES
         esp_raii
         espnow
         protocol
-        esp_timer
+        timing
         esp_driver_usb_serial_jtag
         esp_netif
         nvs_flash

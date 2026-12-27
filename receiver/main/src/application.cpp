@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 
+#include <esp_check.h>
 #include <esp_log.h>
 #include <esp_netif.h>
 #include <esp_now.h>
@@ -362,12 +363,11 @@ void ApplicationTask(void*) {
 
 }  // namespace
 
-void Start() {
+esp_err_t Start() {
   const auto result{groups::storage::Load()};
 
   if (!result) {
-    ESP_ERROR_CHECK(result.error());
-    return;
+    return result.error();
   }
 
   membership = *result;
@@ -375,17 +375,18 @@ void Start() {
 #if defined(ADA_RECEIVER_ATHOM)
   // The maintenance AP already owns the event loop and channel 1.
   // Replies use unicast peers added on demand by SendResponse().
-  ESP_ERROR_CHECK(esp_now_init());
+  ESP_RETURN_ON_ERROR(esp_now_init(), kTag, "ESP-NOW init failed");
 #else
-  ESP_ERROR_CHECK(esp_netif_init());
-
-  espnow::InitWifi();
-  espnow::InitEspNow();
+  ESP_RETURN_ON_ERROR(esp_netif_init(), kTag, "Network init failed");
+  ESP_RETURN_ON_ERROR(espnow::InitWifi(), kTag, "Wi-Fi setup failed");
+  ESP_RETURN_ON_ERROR(espnow::InitEspNow(), kTag, "ESP-NOW setup failed");
 #endif
 
-  rx_queue.Init();
+  ESP_RETURN_ON_ERROR(rx_queue.Init(), kTag, "RX queue init failed");
 
-  ESP_ERROR_CHECK(esp_now_register_send_cb(HandleSentPacket));
+  ESP_RETURN_ON_ERROR(
+    esp_now_register_send_cb(HandleSentPacket), kTag, "Send callback setup failed"
+  );
 
   if (xTaskCreatePinnedToCore(
         ApplicationTask,
@@ -396,10 +397,10 @@ void Start() {
         &application_task,
         0
       ) != pdPASS) {
-    std::abort();
+    return ESP_ERR_NO_MEM;
   }
 
-  ESP_ERROR_CHECK(esp_now_register_recv_cb(HandleReceivedPacket));
+  return esp_now_register_recv_cb(HandleReceivedPacket);
 }
 
 }  // namespace application

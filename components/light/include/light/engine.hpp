@@ -57,11 +57,11 @@ class Engine {
 
     for (auto&& [fade, descriptor] :
          std::views::zip(fades_, detail::kParameters)) {
-      if (!Contains(update.Mask(), descriptor.parameter)) {
+      if (!Contains(update.mask(), descriptor.parameter)) {
         continue;
       }
 
-      const auto& transition{update.Get(descriptor.parameter)};
+      const auto& transition{update.transition(descriptor.parameter)};
       if (transition.duration == 0) {
         fade = animation::Fade{.to = transition.to};
         continue;

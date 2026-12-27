@@ -22,6 +22,9 @@ concept Command = requires(
   { T::Decode(input) } noexcept -> std::same_as<std::optional<T>>;
 };
 
+template <Command T>
+inline constexpr std::size_t kPacketLength{kHeaderLength + T::kPayloadLength};
+
 template <Command T, std::size_t N>
   requires(N >= kHeaderLength && T::kPayloadLength <= N - kHeaderLength)
 [[nodiscard]] constexpr std::size_t EncodePacket(

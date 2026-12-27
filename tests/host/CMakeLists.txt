@@ -20,6 +20,7 @@ target_include_directories(unity PUBLIC "${UNITY_DIR}")
 add_executable(ada_tests main.cpp ${ADA_TEST_SOURCES})
 target_compile_features(ada_tests PRIVATE cxx_std_23)
 target_include_directories(ada_tests PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/include"
     "${ADA_TEST_INCLUDE_DIR}"
     "${ADA_COMPONENTS_DIR}/timing/include"
     "${ADA_COMPONENTS_DIR}/animation/include"
@@ -35,3 +36,6 @@ target_include_directories(ada_tests PRIVATE
 target_link_libraries(ada_tests PRIVATE unity)
 
 add_test(NAME ada_tests COMMAND ada_tests)
+
+# A new process gives the one-shot factory a fresh boot for its error path.
+add_test(NAME radio_init_failure COMMAND ada_tests --radio-init-failure)

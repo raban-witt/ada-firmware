@@ -112,10 +112,9 @@ esp_err_t StartReceiver(httpd_req_t* request) {
 
   // A partial startup must not be retried in the same session.
   phase = Phase::Failed;
-  if (output::Start() != ESP_OK) {
+  if (output::Start() != ESP_OK || application::Start() != ESP_OK) {
     return Reject(request);
   }
-  application::Start();
   phase = Phase::Running;
   return Info(request);
 }

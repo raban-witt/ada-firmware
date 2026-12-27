@@ -1,7 +1,9 @@
 #pragma once
 
+#include <esp_err.h>
+
 namespace application {
 
-void Start();
+[[nodiscard]] esp_err_t Start();
 
 }  // namespace application

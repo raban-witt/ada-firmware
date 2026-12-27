@@ -1,10 +1,12 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <span>
 #include <string_view>
 
+#include "light/update.hpp"
 #include "protocol/light_command.hpp"
 
 namespace controller::manual {
@@ -17,6 +19,14 @@ inline constexpr protocol::LightFadeFromTo kFade{
   .duration = 500'000,
   .easing = animation::Easing::Linear,
 };
+
+[[nodiscard]] constexpr light::Update FadeUpdate() noexcept {
+  light::Update update{};
+  update.FromTo(
+    kFade.mask, kFade.from, kFade.to, kFade.duration, kFade.easing
+  );
+  return update;
+}
 
 inline constexpr protocol::LightSet kOff{
   .mask = light::Parameter::All,
@@ -31,7 +41,7 @@ inline constexpr protocol::LightFadeTo kShorten{
 };
 
 inline constexpr std::uint32_t kFollowUpMs{150};
-inline constexpr std::int64_t kCooldownUs{3'000'000};
+inline constexpr auto kCooldown{std::chrono::seconds{3}};
 
 struct Step {
   std::uint32_t delay_ms;

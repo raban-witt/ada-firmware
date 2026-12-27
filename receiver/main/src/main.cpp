@@ -23,12 +23,14 @@ enum class MaintenanceReason {
   HardwareFailure,
 };
 
-void StartNormalOperation() {
+[[nodiscard]] esp_err_t StartNormalOperation() {
   ESP_LOGI(kTag, "Starting normal operation");
 
-  application::Start();
+  if (const auto result{application::Start()}; result != ESP_OK) {
+    return result;
+  }
 
-  ESP_ERROR_CHECK(ota::ConfirmFirmware());
+  return ota::ConfirmFirmware();
 }
 
 [[nodiscard]] std::optional<MaintenanceReason> InitializeReceiver() {
@@ -99,7 +101,10 @@ extern "C" void app_main() {
     return;
   }
 
-  StartNormalOperation();
+  if (const auto result{StartNormalOperation()}; result != ESP_OK) {
+    ESP_LOGE(kTag, "Normal startup failed: %s", esp_err_to_name(result));
+    return;
+  }
 
   xTaskDelayUntil(&start_tick, kPowerCycleWindow);
 
