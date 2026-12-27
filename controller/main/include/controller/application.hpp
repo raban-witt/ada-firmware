@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "controller/cue.hpp"
+#include "controller/cue_payload.hpp"
 #include "controller/manual.hpp"
 #include "controller/radio.hpp"
 #include "controller/serial.hpp"
@@ -20,7 +21,7 @@ template <typename Policy>
 class Application {
  public:
   explicit Application(protocol::SessionId session_id) noexcept
-      : cue_{session_id} {}
+    : cue_{session_id} {}
 
   void Run() {
     std::array<std::uint8_t, 64> bytes{};
@@ -49,16 +50,17 @@ class Application {
   using Status = serial::Status;
 
   static_assert(
-    1 + kMaxCueEntries *
-          (espnow::kMacAddressLength + protocol::kMaxLightUpdateLength) <=
-    serial::kMaxPayload
+    1 + kMaxCueEntries * (espnow::kMacAddressLength + protocol::kMaxLightUpdateLength)
+    <= serial::kMaxPayload
   );
 
   // Status byte, key, attempts and optional microseconds.
   static constexpr std::size_t kKeyEnd{1 + protocol::CueKey::kLength};
   static constexpr std::size_t kAttemptsEnd{kKeyEnd + sizeof(std::uint32_t)};
   static constexpr std::size_t kReadySize{kAttemptsEnd + sizeof(std::uint64_t)};
-  static constexpr auto kReplySize{std::max(kReadySize, 1 + 3 * kReplyDepth)};
+  static constexpr auto kReplySize{std::max(
+    kReadySize + 3, 1 + espnow::kMacAddressLength * kReplyDepth
+  )};
 
   struct Response {
     std::array<std::uint8_t, kReplySize> bytes{};
@@ -72,8 +74,7 @@ class Application {
     }
     auto data{std::span{reply.bytes}};
     protocol::EncodeCueKey(
-      data.template subspan<1, protocol::CueKey::kLength>(),
-      cue_.prepare().key
+      data.template subspan<1, protocol::CueKey::kLength>(), cue_.key()
     );
     reply.size = kKeyEnd;
     if (state == CueState::Preparing) {
@@ -83,15 +84,9 @@ class Application {
     reply.size = kAttemptsEnd;
     if (const auto latency{cue_.latency()}) {
       const auto us{static_cast<std::uint64_t>(latency->count())};
+      protocol::WriteUint32LE(data, kAttemptsEnd, static_cast<std::uint32_t>(us));
       protocol::WriteUint32LE(
-        data,
-        kAttemptsEnd,
-        static_cast<std::uint32_t>(us)
-      );
-      protocol::WriteUint32LE(
-        data,
-        kAttemptsEnd + 4,
-        static_cast<std::uint32_t>(us >> 32)
+        data, kAttemptsEnd + 4, static_cast<std::uint32_t>(us >> 32)
       );
       reply.size = kReadySize;
       return Status::Ready;
@@ -115,8 +110,7 @@ class Application {
     next_command_at_ = now + manual::kCooldown;
     const auto result{Radio::BroadcastGo(key)};
     if (!result) {
-      return result.error() == SendError::Fault ? Status::RadioFault
-                                                : Status::Send;
+      return result.error() == SendError::Fault ? Status::RadioFault : Status::Send;
     }
     return ready ? Status::Ok : Status::BroadcastUnconfirmed;
   }
@@ -163,33 +157,49 @@ class Application {
       const auto go{protocol::Go::Decode(frame.payload)};
       return go ? Go(go->key) : Status::InvalidPayload;
     }
-    if (!frame.payload.empty()) {
+    if (!frame.payload.empty() && command != Command::Prepare) {
       return Status::InvalidPayload;
     }
     if (command == Command::Echo) {
       return Status::Ok;
     }
     if (command == Command::Status) {
-      return CueStatus(reply);
+      const auto status{CueStatus(reply)};
+      if (status != Status::Idle) {
+        const auto progress{cue_.progress()};
+        reply.bytes[reply.size++] = static_cast<std::uint8_t>(progress.total);
+        reply.bytes[reply.size++] = static_cast<std::uint8_t>(progress.ready);
+        reply.bytes[reply.size++] = static_cast<std::uint8_t>(progress.unconfirmed);
+      }
+      return status;
     }
     if (cue_.state() == CueState::Preparing) {
       return Status::Busy;
+    }
+    if (command == Command::Prepare) {
+      if (!cue_.has_session_capacity()) {
+        return Status::Session;
+      }
+      const auto entries{DecodeCuePayload(frame.payload, staging_)};
+      if (entries.empty() || !cue_.Begin(entries)) {
+        return Status::InvalidPayload;
+      }
+      return CueStatus(reply);
     }
     if (command == Command::PrepareFade) {
       return PrepareFade(reply);
     }
     if (command == Command::Ping || command == Command::PingAll) {
       cue_.Cancel();
-      const auto peers{
-        Radio::Discover(command == Command::Ping ? Target::Single : Target::All)
-      };
+      const auto peers{Radio::Discover(
+        command == Command::Ping ? Target::Single : Target::All
+      )};
       if (!peers) {
         return Status::Discovery;
       }
       for (std::size_t i{}; i < peers->count; ++i) {
-        for (auto shift : {16, 8, 0}) {
-          reply.bytes[reply.size++] =
-            static_cast<std::uint8_t>(peers->suffixes[i] >> shift);
+        for (auto byte : peers->addresses[i]) {
+          reply.bytes[reply.size++] = byte;
         }
       }
       return Status::Ok;
@@ -207,10 +217,9 @@ class Application {
     const auto opcode{
       static_cast<std::uint8_t>(frame.opcode | serial::kResponseBit)
     };
-    const auto size{serial::Encode(
-      bytes,
-      {opcode, frame.id, std::span{reply.bytes}.first(reply.size)}
-    )};
+    const auto size{serial::Encode(bytes, {
+      opcode, frame.id, std::span{reply.bytes}.first(reply.size)
+    })};
     Serial::Write(std::span{bytes}.first(size));
   }
 
@@ -236,6 +245,8 @@ class Application {
     }
   }
 
+  // Validate a replacement without touching the active cue or the task stack.
+  std::array<CueEntry, kMaxCueEntries> staging_{};
   serial::Reader reader_;
   Cue cue_;
   timing::LocalTime next_command_at_{};

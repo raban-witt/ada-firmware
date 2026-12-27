@@ -5,6 +5,7 @@
 
 #include <unity.h>
 
+#include "controller/cue_payload.hpp"
 #include "controller/serial.hpp"
 #include "protocol/go.hpp"
 #include "tests.hpp"
@@ -88,6 +89,55 @@ void TestReaderResynchronizes() {
   }
 }
 
+std::array<controller::CueEntry, controller::kMaxCueEntries> entries{};
+
+void TestCuePayloadRequiresExactCountAndLength() {
+  constexpr std::array<std::uint8_t, 11> cue{1, 2, 0, 0, 0, 0, 1, 1, 0, 7, 0};
+  for (std::size_t n{}; n < cue.size(); ++n) {
+    TEST_ASSERT_TRUE(controller::DecodeCuePayload(
+      std::span{cue}.first(n), entries
+    ).empty());
+  }
+  TEST_ASSERT_TRUE(controller::DecodeCuePayload(cue, {}).empty());
+  for (auto count : {0, 2, 65}) {
+    auto invalid{cue};
+    invalid[0] = count;
+    TEST_ASSERT_TRUE(controller::DecodeCuePayload(invalid, entries).empty());
+  }
+  auto invalid{cue};
+  invalid[8] = 0x80;
+  TEST_ASSERT_TRUE(controller::DecodeCuePayload(invalid, entries).empty());
+  std::ranges::copy(cue, payload.begin());
+  TEST_ASSERT_TRUE(controller::DecodeCuePayload(payload, entries).empty());
+  TEST_ASSERT_EQUAL_UINT32(1, controller::DecodeCuePayload(cue, entries).size());
+}
+
+void TestMaximumCueThroughUsb() {
+  light::Update update;
+  update.FromTo(light::Parameter::All, {}, {.red = 42}, 123, animation::Easing::Linear);
+  std::size_t offset{1};
+  payload[0] = entries.size();
+  for (std::size_t i{}; i < entries.size(); ++i) {
+    const espnow::MacAddress address{2, 0, 0, 0, 0, static_cast<std::uint8_t>(i)};
+    std::ranges::copy(address, payload.begin() + offset);
+    offset += address.size();
+    offset += protocol::EncodeLightUpdate(std::span{payload}.subspan(offset), update);
+  }
+  TEST_ASSERT_EQUAL_UINT32(3969, offset);
+  const auto size{Encode(wire, {11, 42, std::span{payload}.first(offset)})};
+  TEST_ASSERT_TRUE(size > 0);
+  for (auto byte : std::span{wire}.first(size - 1)) {
+    TEST_ASSERT_FALSE(reader.Push(byte).has_value());
+  }
+  const auto frame{reader.Push(0)};
+  TEST_ASSERT_TRUE(frame.has_value());
+  const auto decoded{controller::DecodeCuePayload(frame->payload, entries)};
+  TEST_ASSERT_EQUAL_UINT32(64, decoded.size());
+  for (std::size_t i{}; i < decoded.size(); ++i) {
+    TEST_ASSERT_TRUE(decoded[i].address.back() == i && decoded[i].update == update);
+  }
+}
+
 void TestEncoderBounds() {
   std::array<std::uint8_t, MaxFrameSize(0) - 1> small{};
   const auto before{small};
@@ -106,6 +156,8 @@ int RunSerialTests() {
   RUN_TEST(TestCorruptionIsDiscarded);
   RUN_TEST(TestReaderResynchronizes);
   RUN_TEST(TestEncoderBounds);
+  RUN_TEST(TestCuePayloadRequiresExactCountAndLength);
+  RUN_TEST(TestMaximumCueThroughUsb);
   return UNITY_END();
 }
 

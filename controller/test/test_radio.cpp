@@ -38,6 +38,7 @@ struct FakeTransport {
   inline static unsigned sends{};
   inline static unsigned adds{};
   inline static unsigned removals{};
+  inline static bool multi{};
   inline static bool fail_add{};
   inline static bool fail_remove{};
   inline static std::optional<espnow::MacAddress> active;
@@ -116,7 +117,21 @@ struct FakeTransport {
         break;
       case CommandId::Prepare: {
         const auto prepare{protocol::Prepare::Decode(payload)};
-        if (address == espnow::kBroadcastMac || prepare != kPrepare) {
+        auto expected{kPrepare};
+        if (multi) {
+          if (sends > 2 || address != (sends == 1 ? kPeer : kOther)) {
+            return std::unexpected{SendError::Fault};
+          }
+          expected.update = {};
+          if (address == kPeer) {
+            expected.update.Set(light::Parameter::Red, {.red = 42});
+          } else {
+            expected.update.To(
+              light::Parameter::Blue, {.blue = 7}, 500, animation::Easing::Linear
+            );
+          }
+        }
+        if (address == espnow::kBroadcastMac || prepare != expected) {
           return std::unexpected{SendError::Fault};
         }
         break;
@@ -421,17 +436,24 @@ struct TestPolicy {
         step.expected == Status::Failed) {
       TEST_ASSERT_TRUE(data.size() >= 8);
       TEST_ASSERT_TRUE(protocol::DecodeCueKey(data.first<8>()) == kKey);
+      const unsigned total{Transport::multi ? 2u : 1u};
+      if (step.command == Command::Status) {
+        const auto progress{data.last(3)};
+        TEST_ASSERT_EQUAL_UINT32(total, progress[0]);
+        TEST_ASSERT_EQUAL_UINT32(step.expected == Status::Ready ? total : 0u,
+                                 progress[1]);
+        TEST_ASSERT_EQUAL_UINT32(0, progress[2]);
+      }
       if (step.expected != Status::Preparing) {
         TEST_ASSERT_TRUE(data.size() >= 12);
-        TEST_ASSERT_EQUAL_UINT32(1, protocol::ReadUint32LE(data, 8));
+        TEST_ASSERT_EQUAL_UINT32(total, protocol::ReadUint32LE(data, 8));
       }
       if (step.expected == Status::Ready) {
-        TEST_ASSERT_EQUAL_UINT32(20, data.size());
+        TEST_ASSERT_EQUAL_UINT32(23, data.size());
         TEST_ASSERT_EQUAL_UINT32(0, protocol::ReadUint32LE(data, 12));
       }
     } else if (step.command == Command::Ping && step.expected == Status::Ok) {
-      constexpr std::array<std::uint8_t, 3> suffix{4, 5, 6};
-      TEST_ASSERT_TRUE(std::ranges::equal(data, suffix));
+      TEST_ASSERT_TRUE(std::ranges::equal(data, kPeer));
     } else {
       TEST_ASSERT_TRUE(data.empty());
     }
@@ -502,6 +524,36 @@ void TestRadioFaultConsumesGo() {
   TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::broadcasts);
 }
 
+void TestMultiPrepareAndInvalidReplacement() {
+  using Policy = TestPolicy<struct Multi>;
+  Policy::Transport::multi = true;
+  constexpr std::array<std::uint8_t, 26> cue{
+    2,
+    2, 2, 3, 4, 5, 6, 1, 0, 42, 0,
+    2, 2, 3, 4, 5, 7, 0x20, 0, 7, 0, 0xF4, 1, 0, 0, 0
+  };
+  auto duplicate{cue};
+  duplicate[16] = 6;
+  auto multicast{cue};
+  multicast[11] = 3;
+  const auto truncated{std::span{cue}.first(25)};
+  Policy::Run({
+    {Command::Prepare, Status::InvalidPayload, truncated},
+    {Command::Prepare, Status::Preparing, cue},
+    {Command::Prepare, Status::Busy, cue},
+    {Command::Status, Status::Ready},
+    {Command::Prepare, Status::InvalidPayload, duplicate},
+    {Command::Prepare, Status::InvalidPayload, multicast},
+    {Command::Prepare, Status::InvalidPayload, truncated},
+    {Command::Status, Status::Ready},
+    {Command::Go, Status::Ok, kGoKey},
+    {Command::Status, Status::Idle},
+  });
+  TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::adds);
+  TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::broadcasts);
+  TEST_ASSERT_EQUAL_UINT32(4, Policy::Transport::sends);
+}
+
 void TestMalformedRequestsHaveNoEffect() {
   using Policy = TestPolicy<struct Invalid>;
   constexpr std::array<std::uint8_t, 8> zero{};
@@ -539,6 +591,7 @@ int RunControllerRadioTests() {
   RUN_TEST(TestQueuedConflictBlocksGo);
   RUN_TEST(TestQueuedAckConfirmsGo);
   RUN_TEST(TestRadioFaultConsumesGo);
+  RUN_TEST(TestMultiPrepareAndInvalidReplacement);
   RUN_TEST(TestMalformedRequestsHaveNoEffect);
   return UNITY_END();
 }

@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 import fcntl
+import json
 import math
 import os
 import random
@@ -43,8 +44,20 @@ def console(path):
         os.close(fd)
 
 
-def request(fd, command, timeout=4.0):
-    name, payload = command, b""
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON field")
+    return result
+
+
+def load_cue(path):
+    with open(os.path.expanduser(path), encoding="utf-8") as file:
+        return usb.encode_cue(json.load(file, object_pairs_hook=unique_fields))
+
+
+def request(fd, command, timeout=4.0, *, payload=b""):
+    name = command
     if command.startswith("go "):
         _, session, cue = command.split()
         name = "go"
@@ -197,9 +210,9 @@ def main():
         print("Checking ADA USB connection...")
         handshake(fd)
         print("Ready. echo, bench, bench idle, bench prepare, ping, fade, cut, to, quit")
-        print("Broadcast test: ping all, fade all. Check suffixes before lighting.")
-        print("Cue: ping, prepare fade, status, go. A new ping cancels the cue.")
-        print("Final status ends with ACK latency in us (- if unavailable) and attempts.")
+        print("Broadcast test: ping all, fade all. Check MACs before lighting.")
+        print("Cue: prepare FILE.json or prepare fade after ping, then status and go.")
+        print("Final status includes latency (us), attempts and multi-receiver progress.")
         print("GO broadcasts even without a confirmed ACK. Check status first.")
         selected = None
         key = None
@@ -209,7 +222,7 @@ def main():
                 return
             if command == "bench prepare":
                 if selected != "ping" or key is not None:
-                    print("Run ping first and check the receiver suffix.")
+                    print("Run ping first and check the receiver MAC.")
                     continue
                 benchmark_prepare(fd)
                 selected = None
@@ -217,7 +230,15 @@ def main():
             if command in ("bench", "bench idle"):
                 benchmark(fd, idle=command == "bench idle")
                 continue
-            if command not in ("echo", "ping", "ping all", "fade", "cut", "to",
+            payload = b""
+            if command.startswith("prepare ") and command != "prepare fade":
+                try:
+                    payload = load_cue(command.split(maxsplit=1)[1])
+                except (ValueError, OSError) as error:
+                    print(f"Invalid cue: {error}. Nothing sent. Previous cue unchanged.")
+                    continue
+                command = "prepare"
+            if command not in ("prepare", "echo", "ping", "ping all", "fade", "cut", "to",
                                "fade all", "prepare fade", "status", "go"):
                 print("Unknown command")
                 continue
@@ -229,9 +250,9 @@ def main():
                 continue
             start = time.monotonic()
             if command == "go" and key is None:
-                print("Run prepare fade first")
+                print("Run prepare first")
                 continue
-            result = request(fd, f"go {key}" if command == "go" else command)
+            result = request(fd, f"go {key}" if command == "go" else command, payload=payload)
             print(f"{result}  {(time.monotonic() - start) * 1000:.1f} ms")
             if result == "ERR RADIO_FAULT":
                 key = None
@@ -240,7 +261,7 @@ def main():
                 continue
             if result == "ERR BUSY":
                 continue
-            if command == "prepare fade" and result.startswith("OK PREPARING "):
+            if command in ("prepare", "prepare fade") and result.startswith("OK PREPARING "):
                 key = result.removeprefix("OK PREPARING ")
             elif command == "go" and result != "ERR COOLDOWN":
                 key = None

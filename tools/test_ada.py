@@ -76,8 +76,8 @@ class BinaryUsbTests(unittest.TestCase):
             self.assertIsNone(ada.usb.decode(bad))
 
     def test_reply_validation(self):
-        self.assertEqual(ada.usb.reply("ping all", bytes.fromhex("00010203ffaabb")),
-                         "OK ALL 010203 FFAABB")
+        self.assertEqual(ada.usb.reply("ping all", bytes.fromhex("00020203040506020203040507")),
+                         "OK ALL 02:02:03:04:05:06 02:02:03:04:05:07")
         self.assertEqual(ada.usb.reply("go", b"\x01"), "OK BROADCAST UNCONFIRMED")
         self.assertEqual(ada.usb.reply("go", b"\x89"), "ERR RADIO_FAULT")
         for command, data in [("ping", b"\0"), ("echo", b"\0\0"),
@@ -109,3 +109,64 @@ class BinaryUsbTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 ada.request(1, "go 00000011 00000001")
             self.assertEqual(send.call_count, 1)
+
+
+class MultiPrepareTests(unittest.TestCase):
+    def test_wire_layout(self):
+        cue = [
+            {"mac": "02:02:03:04:05:06", "update": {"red": 42}},
+            {"mac": "02:02:03:04:05:07",
+             "update": {"blue": {"to": 7, "duration_us": 500}}},
+        ]
+        expected = bytes.fromhex("02 020203040506 0100 2a00 "
+                                 "020203040507 2000 0700 f4010000 00")
+        self.assertEqual(ada.usb.encode_cue(cue), expected)
+
+    def test_maximum_payload(self):
+        transition = {"from": 0, "to": 65535, "duration_us": 0xFFFFFFFF, "easing": 35}
+        update = dict.fromkeys(ada.usb.PARAMETERS, transition)
+        entries = [{"mac": f"02:00:00:00:00:{i:02X}", "update": update}
+                   for i in range(64)]
+        payload = ada.usb.encode_cue(entries)
+        self.assertEqual(len(payload), 3969)
+        self.assertEqual(payload[7:18], bytes.fromhex("ff0f 0000 ffff ffffffff 23"))
+        packet = ada.usb.encode(11, 42, payload)
+        self.assertEqual(ada.usb.decode(packet[:-1]), (11, 42, payload))
+        with self.assertRaises(ValueError):
+            ada.usb.encode_cue(entries + [{"mac": "02:00:00:00:00:40", "update": update}])
+
+    def test_invalid_mac_or_count(self):
+        def entry(mac):
+            return {"mac": mac, "update": {"red": 1}}
+        for cue in [[], {}, [entry("AA:BB:CC")], [entry("00:00:00:00:00:00")],
+                    [entry("03:00:00:00:00:01")], [entry("FF:FF:FF:FF:FF:FF")],
+                    [entry("02:00:00:00:00:AB"), entry("02:00:00:00:00:ab")]]:
+            with self.subTest(cue=cue), self.assertRaises(ValueError):
+                ada.usb.encode_cue(cue)
+
+    def test_reject_invalid_updates(self):
+        for value in [False, -1, 65536, 1.5, None, {}, {"to": 0},
+                      {"to": 0, "duration_us": 0}, {"to": 0, "duration_us": 1, "easing": 36},
+                      {"from": -1, "to": 42, "duration_us": 1},
+                      {"start": 1, "to": 0, "duration_us": 1}]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                ada.usb.encode_update({"red": value})
+        for update in [{}, {"redd": 42}]:
+            with self.assertRaises(ValueError):
+                ada.usb.encode_update(update)
+        with self.assertRaises(ValueError):
+            ada.unique_fields([("red", 1), ("red", 2)])
+
+    def test_progress(self):
+        key = bytes.fromhex("11000000 01000000")
+        self.assertEqual(ada.usb.reply("prepare", b"\x03" + key),
+                         "OK PREPARING 00000011 00000001")
+        self.assertEqual(ada.usb.reply("status", b"\x03" + key + bytes([3, 1, 1])),
+                         "OK PREPARING 00000011 00000001 ready=1/3 unconfirmed=1")
+        final = b"\x05" + key + bytes.fromhex("04000000 020101")
+        self.assertEqual(ada.usb.reply("status", final),
+                         "OK UNCONFIRMED 00000011 00000001 - 4 ready=1/2 unconfirmed=1")
+        for bad in [final[:-1], final + b"\0", final[:-3] + bytes([2, 2, 1]),
+                    final[:-3] + bytes([2, 2, 0]), b"\x03" + key + bytes([1, 1, 0])]:
+            with self.assertRaises(OSError):
+                ada.usb.reply("status", bad)

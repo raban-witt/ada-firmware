@@ -36,7 +36,7 @@ using SendResult = std::expected<protocol::PacketId, SendError>;
 inline constexpr std::size_t kReplyDepth{8};
 
 struct Discovery {
-  std::array<std::uint32_t, kReplyDepth> suffixes{};
+  std::array<espnow::MacAddress, kReplyDepth> addresses{};
   std::size_t count{};
 };
 
@@ -145,20 +145,16 @@ class Radio {
     }
     Transport::WaitForReplies();
     Discovery result{};
-    std::array<espnow::MacAddress, kReplyDepth> sources{};
     for (std::size_t i{}; i < kReplyDepth && Receive(reply); ++i) {
       if (reply.packet_id != *ping ||
           reply.status != protocol::CommandId::ResponseOk) {
         continue;
       }
-      const auto seen{std::span{sources}.first(result.count)};
+      const auto seen{std::span{result.addresses}.first(result.count)};
       if (std::ranges::find(seen, reply.source) != seen.end()) {
         continue;
       }
-      const auto& mac{reply.source};
-      sources[result.count] = mac;
-      result.suffixes[result.count++] =
-        (std::uint32_t{mac[3]} << 16) | (std::uint32_t{mac[4]} << 8) | mac[5];
+      result.addresses[result.count++] = reply.source;
     }
     if (Transport::Overflowed() || result.count == 0) {
       return {};
@@ -168,10 +164,10 @@ class Radio {
       state_ = State::All;
       return result;
     }
-    if (result.count != 1 || !espnow::IsUnicast(sources.front())) {
+    if (result.count != 1 || !espnow::IsUnicast(result.addresses.front())) {
       return {};
     }
-    selected_peer_ = sources.front();
+    selected_peer_ = result.addresses.front();
     state_ = State::Single;
     return result;
   }

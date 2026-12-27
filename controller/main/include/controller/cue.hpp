@@ -43,6 +43,12 @@ class Cue {
     return preparation_.state();
   }
 
+  [[nodiscard]] protocol::CueKey key() const noexcept { return key_; }
+
+  [[nodiscard]] bool has_session_capacity() const noexcept {
+    return key_.session_id && key_.cue_id != std::numeric_limits<protocol::CueId>::max();
+  }
+
   [[nodiscard]] CueProgress progress() const noexcept { return progress_; }
 
   [[nodiscard]] unsigned attempts() const noexcept { return attempts_; }
@@ -72,8 +78,7 @@ class Cue {
 
   // Validate the entire cue before replacing a pending GO or consuming an ID.
   [[nodiscard]] bool Begin(std::span<const CueEntry> entries) noexcept {
-    if (state() == CueState::Preparing || !key_.session_id ||
-        key_.cue_id == std::numeric_limits<protocol::CueId>::max() ||
+    if (state() == CueState::Preparing || !has_session_capacity() ||
         entries.empty() || entries.size() > entries_.size()) {
       return false;
     }

@@ -28,6 +28,7 @@ enum class Command : std::uint8_t {
   FadeAll = 8,
   Cut = 9,
   To = 10,
+  Prepare = 11,
 };
 
 enum class Status : std::uint8_t {
