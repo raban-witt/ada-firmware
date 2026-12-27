@@ -18,7 +18,7 @@ template <typename Policy>
 class Application {
  public:
   explicit Application(protocol::SessionId session_id) noexcept
-    : cue_{session_id} {}
+      : cue_{session_id} {}
 
   void Run() {
     serial::Reader reader;
@@ -48,11 +48,16 @@ class Application {
 
   const char* Status() const {
     switch (cue_.state()) {
-      case CueState::Preparing: return "OK PREPARING";
-      case CueState::Ready: return "OK READY";
-      case CueState::Unconfirmed: return "OK UNCONFIRMED";
-      case CueState::Failed: return "OK FAILED";
-      case CueState::Idle: return "OK IDLE";
+      case CueState::Preparing:
+        return "OK PREPARING";
+      case CueState::Ready:
+        return "OK READY";
+      case CueState::Unconfirmed:
+        return "OK UNCONFIRMED";
+      case CueState::Failed:
+        return "OK FAILED";
+      case CueState::Idle:
+        return "OK IDLE";
     }
     return "ERR STATE";
   }
@@ -77,7 +82,8 @@ class Application {
     next_command_at_ = now + manual::kCooldown;
     const auto result{Radio::BroadcastGo(*key)};
     if (!result) {
-      return result.error() == SendError::Fault ? "ERR RADIO_FAULT" : "ERR SEND";
+      return result.error() == SendError::Fault ? "ERR RADIO_FAULT"
+                                                : "ERR SEND";
     }
     return ready ? "OK BROADCAST" : "OK BROADCAST UNCONFIRMED";
   }
@@ -129,7 +135,9 @@ class Application {
     const auto tag{request.tag.empty() ? std::string_view{"ADA"} : request.tag};
     // Six hex digits plus a space for each responding MAC suffix.
     constexpr auto kDiscoverySize{8 + 7 * kReplyDepth};
-    constexpr auto kStatusSize{sizeof("OK UNCONFIRMED 00000000 00000000")};
+    constexpr auto kStatusSize{
+      sizeof("OK UNCONFIRMED 00000000 00000000 9223372036854775807 4294967295")
+    };
     char response[std::max(kDiscoverySize, kStatusSize)]{};
     const char* result{};
     const auto input{request.command};
@@ -138,11 +146,33 @@ class Application {
       if (cue_.state() != CueState::Idle &&
           std::string_view{result}.starts_with("OK ")) {
         const auto key{cue_.prepare().key};
-        std::snprintf(
-          response, sizeof(response), "%s %08X %08X", result,
+        const auto size{std::snprintf(
+          response,
+          sizeof(response),
+          "%s %08X %08X",
+          result,
           static_cast<unsigned>(key.session_id),
           static_cast<unsigned>(key.cue_id)
-        );
+        )};
+        if (size < 0 || static_cast<std::size_t>(size) >= sizeof(response)) {
+          return;
+        }
+        if (const auto latency{cue_.latency()}) {
+          std::snprintf(
+            response + size,
+            sizeof(response) - size,
+            " %lld %u",
+            static_cast<long long>(latency->count()),
+            cue_.attempts()
+          );
+        } else if (cue_.state() != CueState::Preparing) {
+          std::snprintf(
+            response + size,
+            sizeof(response) - size,
+            " - %u",
+            cue_.attempts()
+          );
+        }
         result = response;
       }
     } else if (input.starts_with("go ")) {
@@ -154,12 +184,17 @@ class Application {
       const bool all{request.command == "ping all"};
       const auto peers{Radio::Discover(all ? Target::All : Target::Single)};
       if (peers) {
-        auto pos{
-          std::snprintf(response, sizeof(response), "%s", all ? "OK ALL" : "OK PONG")
-        };
+        auto pos{std::snprintf(
+          response,
+          sizeof(response),
+          "%s",
+          all ? "OK ALL" : "OK PONG"
+        )};
         for (std::size_t i{}; i < peers->count; ++i) {
           pos += std::snprintf(
-            response + pos, sizeof(response) - pos, " %06X",
+            response + pos,
+            sizeof(response) - pos,
+            " %06X",
             static_cast<unsigned>(peers->suffixes[i])
           );
         }
@@ -172,8 +207,12 @@ class Application {
     }
     char reply[sizeof(response) + 12]{};
     const int size{std::snprintf(
-      reply, sizeof(reply), "%.*s %s\r\n", static_cast<int>(tag.size()),
-      tag.data(), result
+      reply,
+      sizeof(reply),
+      "%.*s %s\r\n",
+      static_cast<int>(tag.size()),
+      tag.data(),
+      result
     )};
     if (size > 0 && size < static_cast<int>(sizeof(reply))) {
       Serial::Write({reply, static_cast<std::size_t>(size)});
@@ -190,16 +229,14 @@ class Application {
   void PollCue() {
     // Process queued ACKs by reception time before expiring the attempt.
     ProcessReplies();
-    if (!cue_.PollPrepare(Policy::Now())) {
+    if (!cue_.TryStartAttempt(Policy::Now())) {
       return;
     }
 
     const auto result{Radio::Send(cue_.prepare())};
     if (result) {
       cue_.Sent(*result, Policy::Now());
-    } else if (result.error() == SendError::Retryable) {
-      cue_.SendFailed();
-    } else {
+    } else if (result.error() == SendError::Fault) {
       cue_.Fail();
     }
   }

@@ -267,7 +267,7 @@ void TestApplicationPreparesAndBroadcastsGo() {
     "ping\nprepare fade\nstatus\ngo 00000011 00000001\nstatus\n",
     "ADA OK PONG 040506\r\n"
     "ADA OK PREPARING 00000011 00000001\r\n"
-    "ADA OK READY 00000011 00000001\r\n"
+    "ADA OK READY 00000011 00000001 0 1\r\n"
     "ADA OK BROADCAST\r\n"
     "ADA OK IDLE\r\n"
   );
@@ -283,7 +283,7 @@ void TestQueuedConflictBlocksGo() {
     "ADA OK PONG 040506\r\n"
     "ADA OK PREPARING 00000011 00000001\r\n"
     "ADA ERR CUE\r\n"
-    "ADA OK FAILED 00000011 00000001\r\n"
+    "ADA OK FAILED 00000011 00000001 - 1\r\n"
   );
   TEST_ASSERT_EQUAL_UINT32(0, Policy::Transport::broadcasts);
 }

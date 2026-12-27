@@ -26,7 +26,7 @@ void TestNoSessionOrEmptyUpdate() {
   Cue cue{17};
   TEST_ASSERT_FALSE(cue.Begin(kPeer, {}));
   TEST_ASSERT_FALSE(cue.TakeGo({17, 1}));
-  TEST_ASSERT_FALSE(cue.PollPrepare(kStart));
+  TEST_ASSERT_FALSE(cue.TryStartAttempt(kStart));
 }
 
 void TestPreparedFadeMatchesManualCommand() {
@@ -48,6 +48,7 @@ void TestNewExecutionNewKey() {
   TEST_ASSERT_FALSE(cue.Begin(kPeer, kUpdate));
   const protocol::CueKey first{17, 1};
   TEST_ASSERT_TRUE(cue.prepare().key == first);
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
   cue.Sent(1, kStart);
   cue.HandleReply({kPeer, 1, CommandId::ResponseOk, kBefore});
   TEST_ASSERT_TRUE(cue.state() == CueState::Ready);
@@ -59,6 +60,7 @@ void TestNewExecutionNewKey() {
 void TestOnlyMatchingAck() {
   Cue cue{1};
   TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
   cue.Sent(7, kStart);
   cue.HandleReply({{9, 2, 3, 4, 5, 6}, 7, CommandId::ResponseOk, kStart});
   cue.HandleReply({kPeer, 6, CommandId::ResponseOk, kStart});
@@ -66,7 +68,7 @@ void TestOnlyMatchingAck() {
   TEST_ASSERT_TRUE(cue.state() == CueState::Preparing);
   cue.HandleReply({kPeer, 7, CommandId::ResponseOk, kBefore});
   TEST_ASSERT_TRUE(cue.state() == CueState::Ready);
-  TEST_ASSERT_FALSE(cue.PollPrepare(kDeadline));
+  TEST_ASSERT_FALSE(cue.TryStartAttempt(kDeadline));
   TEST_ASSERT_TRUE(cue.TakeGo({1, 1}));
   TEST_ASSERT_FALSE(cue.TakeGo({1, 1}));
 }
@@ -75,11 +77,11 @@ void TestRetryKeepsPayloadAndRejectsLateAck() {
   Cue cue{1};
   TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
   const auto original{cue.prepare()};
-  TEST_ASSERT_TRUE(cue.PollPrepare(kStart));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
   cue.Sent(9, kStart);
-  TEST_ASSERT_FALSE(cue.PollPrepare(kBefore));
+  TEST_ASSERT_FALSE(cue.TryStartAttempt(kBefore));
   cue.HandleReply({kPeer, 9, CommandId::ResponseOk, kDeadline});
-  TEST_ASSERT_TRUE(cue.PollPrepare(kDeadline));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kDeadline));
   cue.Sent(10, kDeadline);
   TEST_ASSERT_TRUE(cue.prepare() == original);
   cue.HandleReply({kPeer, 9, CommandId::ResponseOk, kDeadline});
@@ -93,12 +95,14 @@ void TestMissingAcksAllowManualGo() {
   TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
   auto now{kStart};
   for (protocol::PacketId id{1}; id <= 3; ++id) {
-    TEST_ASSERT_TRUE(cue.PollPrepare(now));
+    TEST_ASSERT_TRUE(cue.TryStartAttempt(now));
     cue.Sent(id, now);
     now += Cue::kAckTimeout;
   }
-  TEST_ASSERT_FALSE(cue.PollPrepare(now));
+  TEST_ASSERT_FALSE(cue.TryStartAttempt(now));
   TEST_ASSERT_TRUE(cue.state() == CueState::Unconfirmed);
+  TEST_ASSERT_FALSE(cue.latency().has_value());
+  TEST_ASSERT_EQUAL_UINT32(Cue::kMaxAttempts, cue.attempts());
   TEST_ASSERT_TRUE(cue.TakeGo({1, 1}));
 }
 
@@ -107,10 +111,11 @@ void TestNegativeAckStopsRetriesAndGo() {
                      CommandId::ResponseInvalidPayload}) {
     Cue cue{1};
     TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
+    TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
     cue.Sent(1, kStart);
     cue.HandleReply({kPeer, 1, error, kStart});
     TEST_ASSERT_TRUE(cue.state() == CueState::Failed);
-    TEST_ASSERT_FALSE(cue.PollPrepare(kDeadline));
+    TEST_ASSERT_FALSE(cue.TryStartAttempt(kDeadline));
     TEST_ASSERT_FALSE(cue.TakeGo({1, 1}));
     TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
   }
@@ -119,34 +124,37 @@ void TestNegativeAckStopsRetriesAndGo() {
 void TestGoCancelsPendingRetry() {
   Cue cue{1};
   TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
   cue.Sent(1, kStart);
   TEST_ASSERT_FALSE(cue.TakeGo({2, 1}));
   TEST_ASSERT_TRUE(cue.TakeGo({1, 1}));
   cue.HandleReply({kPeer, 1, CommandId::ResponseOk, kBefore});
-  TEST_ASSERT_FALSE(cue.PollPrepare(kDeadline));
+  TEST_ASSERT_FALSE(cue.TryStartAttempt(kDeadline));
   TEST_ASSERT_TRUE(cue.state() == CueState::Idle);
 }
 
 void TestSendFailureAndRadioFault() {
   Cue cue{1};
   TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
-  cue.SendFailed();
-  TEST_ASSERT_TRUE(cue.PollPrepare(kStart));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
   cue.Fail();
-  TEST_ASSERT_FALSE(cue.PollPrepare(kDeadline));
+  TEST_ASSERT_EQUAL_UINT32(2, cue.attempts());
+  TEST_ASSERT_FALSE(cue.latency().has_value());
+  TEST_ASSERT_FALSE(cue.TryStartAttempt(kDeadline));
   TEST_ASSERT_FALSE(cue.TakeGo({1, 1}));
 }
 
 void TestFailedSendDiscardsPreviousAck() {
   Cue cue{1};
   TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
   cue.Sent(7, kStart);
-  TEST_ASSERT_TRUE(cue.PollPrepare(kDeadline));
-  cue.SendFailed();
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kDeadline));
 
   cue.HandleReply({kPeer, 7, CommandId::ResponseOk, kBefore});
   cue.HandleReply({kPeer, 8, CommandId::ResponseOk, kDeadline});
-  TEST_ASSERT_TRUE(cue.PollPrepare(kDeadline));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kDeadline));
   cue.Sent(9, kDeadline);
   cue.HandleReply({kPeer, 9, CommandId::ResponseOk, kDeadline});
   TEST_ASSERT_TRUE(cue.state() == CueState::Ready);
@@ -156,11 +164,13 @@ void TestFailedSendsExhaustBudgetWithoutWaiting() {
   Cue cue{1};
   TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
   for (unsigned i{}; i < Cue::kMaxAttempts; ++i) {
-    TEST_ASSERT_TRUE(cue.PollPrepare(kStart));
-    cue.SendFailed();
+    TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
+    TEST_ASSERT_EQUAL_UINT32(i + 1, cue.attempts());
   }
-  TEST_ASSERT_FALSE(cue.PollPrepare(kStart));
+  TEST_ASSERT_FALSE(cue.TryStartAttempt(kStart));
   TEST_ASSERT_TRUE(cue.state() == CueState::Unconfirmed);
+  TEST_ASSERT_FALSE(cue.latency().has_value());
+  TEST_ASSERT_EQUAL_UINT32(Cue::kMaxAttempts, cue.attempts());
   TEST_ASSERT_TRUE(cue.TakeGo({1, 1}));
 }
 
@@ -170,9 +180,55 @@ void TestZeroPacketIdAndAckDuringTransmission() {
   const controller::Reply reply{kPeer, 0, CommandId::ResponseOk, kStart};
   cue.HandleReply(reply);
   TEST_ASSERT_TRUE(cue.state() == CueState::Preparing);
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
   cue.Sent(0, kStart + timing::Duration{1});
   cue.HandleReply(reply);
   TEST_ASSERT_TRUE(cue.state() == CueState::Ready);
+}
+
+void TestLatencyUsesReceiveTimeDuringSend() {
+  Cue cue{1};
+  const auto start{kStart + timing::Duration{100}};
+  TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(start));
+  cue.Sent(1, start + timing::Duration{900});
+  cue.HandleReply({kPeer, 1, CommandId::ResponseOk, kStart});
+  TEST_ASSERT_FALSE(cue.latency().has_value());
+  cue.HandleReply({kPeer, 1, CommandId::ResponseOk, start + timing::Duration{42}});
+  TEST_ASSERT_TRUE(cue.latency() == timing::Duration{42});
+  TEST_ASSERT_EQUAL_UINT32(1, cue.attempts());
+}
+
+void TestLatencyIncludesTimeoutAndLocalFailure() {
+  Cue cue{1};
+  TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
+  cue.Sent(1, kStart);
+  TEST_ASSERT_FALSE(cue.TryStartAttempt(kBefore));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kDeadline));
+  // Local send failure. No packet ID to wait for.
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kDeadline + timing::Duration{30}));
+  cue.Sent(3, kDeadline + timing::Duration{40});
+  const auto ack{kDeadline + timing::Duration{60}};
+  cue.HandleReply({kPeer, 3, CommandId::ResponseOk, ack});
+  TEST_ASSERT_TRUE(cue.latency() == ack - kStart);
+  TEST_ASSERT_EQUAL_UINT32(3, cue.attempts());
+}
+
+void TestNewPrepareResetsMetrics() {
+  Cue cue{1};
+  TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
+  cue.Sent(1, kStart);
+  cue.HandleReply({kPeer, 1, CommandId::ResponseOk, kBefore});
+  TEST_ASSERT_TRUE(cue.latency().has_value());
+  TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
+  TEST_ASSERT_FALSE(cue.latency().has_value());
+  TEST_ASSERT_EQUAL_UINT32(0, cue.attempts());
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kDeadline));
+  cue.Sent(2, kDeadline);
+  cue.HandleReply({kPeer, 2, CommandId::ResponseOk, kDeadline});
+  TEST_ASSERT_TRUE(cue.latency() == timing::Duration::zero());
 }
 
 void TestTaggedGoFullRange() {
@@ -209,6 +265,9 @@ int RunControllerCueTests() {
   RUN_TEST(TestFailedSendDiscardsPreviousAck);
   RUN_TEST(TestFailedSendsExhaustBudgetWithoutWaiting);
   RUN_TEST(TestZeroPacketIdAndAckDuringTransmission);
+  RUN_TEST(TestLatencyUsesReceiveTimeDuringSend);
+  RUN_TEST(TestLatencyIncludesTimeoutAndLocalFailure);
+  RUN_TEST(TestNewPrepareResetsMetrics);
   RUN_TEST(TestTaggedGoFullRange);
   RUN_TEST(TestRejectMalformedGo);
   return UNITY_END();

@@ -1,6 +1,7 @@
 """Interactive ADA probe for the native S3 USB Serial/JTAG port."""
 
 import argparse
+from collections import Counter
 import fcntl
 import math
 import os
@@ -66,11 +67,15 @@ def request(fd, command, timeout=4.0):
                 rb"OK PREPARING [0-9A-F]{8} [0-9A-F]{8}", result
             ):
                 return result.decode()
-            if command == "status" and (result == b"OK IDLE" or re.fullmatch(
-                rb"OK (PREPARING|READY|UNCONFIRMED|FAILED) [0-9A-F]{8} [0-9A-F]{8}",
-                result,
-            )):
-                return result.decode()
+            if command == "status":
+                if result == b"OK IDLE" or re.fullmatch(
+                    rb"OK PREPARING [0-9A-F]{8} [0-9A-F]{8}|"
+                    rb"OK READY [0-9A-F]{8} [0-9A-F]{8} [0-9]+ [1-9][0-9]*|"
+                    rb"OK (UNCONFIRMED|FAILED) [0-9A-F]{8} [0-9A-F]{8} - [1-9][0-9]*",
+                    result,
+                ):
+                    return result.decode()
+                raise OSError("Unexpected status. Check the S3 firmware version.")
             if command.startswith("go ") and result in (
                 b"OK BROADCAST", b"OK BROADCAST UNCONFIRMED"
             ):
@@ -117,14 +122,73 @@ def benchmark(fd, idle=False):
         if i >= warmup:
             samples.append(elapsed)
 
+    print_stats("Echo RTT", samples)
+
+
+def print_stats(label, samples):
     samples.sort()
-    print(f"Echo RTT (ms), n={len(samples)}")
+    count = len(samples)
+    print(f"{label} (ms), n={count}")
     print(f"min {samples[0]:.3f}  median {statistics.median(samples):.3f}  "
           f"mean {statistics.fmean(samples):.3f}")
     p95 = samples[math.ceil(0.95 * count) - 1]
     p99 = samples[math.ceil(0.99 * count) - 1]
     print(f"p95 {p95:.3f}  p99 {p99:.3f}  "
           f"max {samples[-1]:.3f}")
+
+
+def measure_prepare(fd):
+    result = request(fd, "prepare fade")
+    if not result.startswith("OK PREPARING "):
+        raise OSError(f"Prepare failed: {result}")
+    key = result.removeprefix("OK PREPARING ")
+    deadline = time.monotonic() + 4
+    while True:
+        # Keep USB traffic low. The S3 timestamps the ACK independently.
+        time.sleep(0.005)
+        status = request(fd, "status")
+        if status != result:
+            break
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Prepare {key} still pending. No retry.")
+
+    fields = status.split()
+    if len(fields) != 6 or " ".join(fields[2:4]) != key:
+        raise OSError(f"Unexpected status for {key}: {status}")
+    _, state, _, _, latency, attempts = fields
+    return state, None if latency == "-" else int(latency), int(attempts)
+
+
+def benchmark_prepare(fd, warmup=10, count=500):
+    if request(fd, "status") != "OK IDLE":
+        print("Controller not idle. A new ping cancels the current cue.")
+        return
+
+    print(f"{warmup} warm-ups, then {count} sequential prepares. No GO.")
+    for i in range(warmup):
+        state, _, _ = measure_prepare(fd)
+        if state != "READY":
+            raise OSError(f"Warm-up {i + 1}: {state}")
+
+    samples = []
+    outcomes = Counter()
+    attempts = Counter()
+    for _ in range(count):
+        state, latency_us, sends = measure_prepare(fd)
+        outcomes[state] += 1
+        attempts[sends] += 1
+        if state == "READY":
+            samples.append(latency_us / 1000)
+
+    print(f"READY {len(samples)}/{count} ({len(samples) / count:.1%})  "
+          f"UNCONFIRMED {outcomes['UNCONFIRMED']}  FAILED {outcomes['FAILED']}")
+    if samples:
+        print_stats("S3 first attempt to ACK incl. retries", samples)
+    retries = sum((n - 1) * total for n, total in attempts.items())
+    print(f"Attempts per Prepare (all outcomes), retries={retries}")
+    for n, total in sorted(attempts.items()):
+        print(f"  {n}: {total} ({total / count:.1%})")
+    print("Run ping to clear the controller cue before continuing.")
 
 
 def main():
@@ -134,9 +198,10 @@ def main():
     with console(args.port) as fd:
         print("Checking ADA USB connection...")
         handshake(fd)
-        print("Ready. echo, bench, bench idle, ping, fade, cut, to, quit")
+        print("Ready. echo, bench, bench idle, bench prepare, ping, fade, cut, to, quit")
         print("Broadcast test: ping all, fade all. Check suffixes before lighting.")
         print("Cue: ping, prepare fade, status, go. A new ping cancels the cue.")
+        print("Final status ends with ACK latency in us (- if unavailable) and attempts.")
         print("GO broadcasts even without a confirmed ACK. Check status first.")
         selected = None
         key = None
@@ -144,6 +209,13 @@ def main():
             command = input("ada> ").strip()
             if command == "quit":
                 return
+            if command == "bench prepare":
+                if selected != "ping" or key is not None:
+                    print("Run ping first and check the receiver suffix.")
+                    continue
+                benchmark_prepare(fd)
+                selected = None
+                continue
             if command in ("bench", "bench idle"):
                 benchmark(fd, idle=command == "bench idle")
                 continue

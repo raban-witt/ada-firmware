@@ -31,6 +31,15 @@ class Cue {
     return state_;
   }
 
+  [[nodiscard]] unsigned attempts() const noexcept { return attempts_; }
+
+  [[nodiscard]] std::optional<timing::Duration> latency() const noexcept {
+    if (state_ != CueState::Ready) {
+      return std::nullopt;
+    }
+    return latency_;
+  }
+
   [[nodiscard]] const protocol::Prepare& prepare() const noexcept {
     return prepare_;
   }
@@ -55,29 +64,27 @@ class Cue {
 
   // The radio serializes sends. ACKs arriving during TX are queued.
   void Sent(protocol::PacketId id, timing::LocalTime now) noexcept {
-    ++attempts_;
     pending_packet_id_ = id;
     deadline_ = now + kAckTimeout;
   }
 
-  void SendFailed() noexcept {
-    ++attempts_;
-    pending_packet_id_.reset();
-  }
-
   void HandleReply(const Reply& reply) noexcept {
     if (state_ != CueState::Preparing || reply.source != target_ ||
-        pending_packet_id_ != reply.packet_id || reply.received_at >= deadline_ ||
+        pending_packet_id_ != reply.packet_id ||
+        reply.received_at < first_attempt_ || reply.received_at >= deadline_ ||
         !protocol::IsResponse(reply.status)) {
       return;
     }
-    state_ = reply.status == protocol::CommandId::ResponseOk
-               ? CueState::Ready
-               : CueState::Failed;
+    if (reply.status != protocol::CommandId::ResponseOk) {
+      state_ = CueState::Failed;
+      return;
+    }
+    latency_ = reply.received_at - first_attempt_;
+    state_ = CueState::Ready;
   }
 
-  // Expire the current attempt and request at most one send per poll.
-  [[nodiscard]] bool PollPrepare(timing::LocalTime now) noexcept {
+  // Count each send request, including immediate local failures.
+  [[nodiscard]] bool TryStartAttempt(timing::LocalTime now) noexcept {
     if (state_ != CueState::Preparing || (pending_packet_id_ && now < deadline_)) {
       return false;
     }
@@ -86,6 +93,10 @@ class Cue {
       state_ = CueState::Unconfirmed;
       return false;
     }
+    if (attempts_ == 0) {
+      first_attempt_ = now;
+    }
+    ++attempts_;
     return true;
   }
 
@@ -108,7 +119,9 @@ class Cue {
   CueState state_{CueState::Idle};
   unsigned attempts_{};
   std::optional<protocol::PacketId> pending_packet_id_;
+  timing::LocalTime first_attempt_{};
   timing::LocalTime deadline_{};
+  timing::Duration latency_{};
 };
 
 }  // namespace controller
