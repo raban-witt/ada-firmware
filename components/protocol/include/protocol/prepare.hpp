@@ -7,8 +7,8 @@
 
 #include "light/update.hpp"
 #include "protocol/cue_key.hpp"
+#include "protocol/fixed_light_update.hpp"
 #include "protocol/header.hpp"
-#include "protocol/light_update.hpp"
 
 namespace protocol {
 
@@ -18,7 +18,7 @@ struct Prepare {
 
   static constexpr auto kCommandId{CommandId::Prepare};
   static constexpr std::size_t kPayloadLength{
-    CueKey::kLength + kLightUpdateLength
+    CueKey::kLength + fixed::kLightUpdateLength
   };
 
   constexpr bool operator==(const Prepare&) const = default;
@@ -27,7 +27,7 @@ struct Prepare {
     std::span<std::uint8_t, kPayloadLength> bytes
   ) const noexcept {
     EncodeCueKey(bytes.first<CueKey::kLength>(), key);
-    EncodeLightUpdate(bytes.last<kLightUpdateLength>(), update);
+    fixed::EncodeLightUpdate(bytes.last<fixed::kLightUpdateLength>(), update);
   }
 
   [[nodiscard]] static constexpr std::optional<Prepare> Decode(
@@ -43,7 +43,9 @@ struct Prepare {
       return std::nullopt;
     }
 
-    const auto update{DecodeLightUpdate(bytes.last<kLightUpdateLength>())};
+    const auto update{
+      fixed::DecodeLightUpdate(bytes.last<fixed::kLightUpdateLength>())
+    };
 
     if (!update) {
       return std::nullopt;

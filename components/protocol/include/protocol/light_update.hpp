@@ -1,118 +1,148 @@
 #pragma once
 
-#include <algorithm>
 #include <array>
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <utility>
 
+#include "animation/easing.hpp"
 #include "light/update.hpp"
+#include "protocol/detail/parameter_order.hpp"
 #include "protocol/serialization.hpp"
 
 namespace protocol {
 namespace detail {
 
-// Wire order is independent of the engine's internal storage.
-inline constexpr std::array kParameterOrder{
-  light::Parameter::Red,
-  light::Parameter::Green,
-  light::Parameter::Blue,
-  light::Parameter::White,
-  light::Parameter::Temperature,
-  light::Parameter::Brightness,
+enum class Operation : std::uint8_t {
+  Unchanged = 0,
+  Set = 1,
+  FadeTo = 2,
+  FadeFromTo = 3,
 };
 
-inline constexpr std::size_t kTransitionLength{2 + 2 + 4 + 1};
+using Operations = std::uint16_t;
+inline constexpr std::array<std::size_t, 4> kOperationLengths{0, 2, 7, 9};
+static_assert(kParameterOrder.size() <= 8);
 
-constexpr void EncodeTransition(
-  std::span<std::uint8_t, kTransitionLength> bytes,
-  const light::Transition& value
+[[nodiscard]] constexpr Operation GetOperation(
+  Operations operations, std::size_t index
 ) noexcept {
-  WriteUint16LE(bytes, 0, value.from.value_or(0));
-  WriteUint16LE(bytes, 2, value.to);
-  WriteUint32LE(bytes, 4, value.duration);
-  bytes[8] = std::to_underlying(value.easing);
+  return static_cast<Operation>((operations >> (2 * index)) & 3u);
 }
 
-[[nodiscard]] constexpr std::optional<light::Transition> DecodeTransition(
-  std::span<const std::uint8_t, kTransitionLength> bytes,
-  bool explicit_start
+[[nodiscard]] constexpr Operations EncodeOperations(
+  const light::Update& update
 ) noexcept {
-  const auto easing{static_cast<animation::Easing>(bytes[8])};
-  if (!animation::IsValidEasing(easing)) {
-    return std::nullopt;
+  Operations operations{};
+  for (std::size_t i{}; i < kParameterOrder.size(); ++i) {
+    const auto parameter{kParameterOrder[i]};
+    if (!light::Contains(update.mask(), parameter)) {
+      continue;
+    }
+    const auto& value{update.transition(parameter)};
+    auto operation{Operation::Set};
+    if (value.duration != 0) {
+      operation = value.from ? Operation::FadeFromTo : Operation::FadeTo;
+    }
+    operations |= std::to_underlying(operation) << (2 * i);
   }
+  return operations;
+}
 
-  return light::Transition{
-    .duration = ReadUint32LE(bytes, 4),
-    .from = explicit_start ? std::optional{ReadUint16LE(bytes, 0)}
-                           : std::nullopt,
-    .to = ReadUint16LE(bytes, 2),
-    .easing = easing,
-  };
+[[nodiscard]] constexpr std::size_t UpdateLength(Operations operations) noexcept {
+  std::size_t length{sizeof(Operations)};
+  for (std::size_t i{}; i < kParameterOrder.size(); ++i) {
+    length += kOperationLengths[std::to_underlying(GetOperation(operations, i))];
+  }
+  return length;
 }
 
 }  // namespace detail
 
-inline constexpr std::size_t kLightUpdateLength{
-  2 + detail::kParameterOrder.size() * detail::kTransitionLength
+inline constexpr std::size_t kMaxLightUpdateLength{
+  sizeof(detail::Operations) +
+  detail::kParameterOrder.size() * detail::kOperationLengths.back()
 };
 
-constexpr void EncodeLightUpdate(
-  std::span<std::uint8_t, kLightUpdateLength> bytes,
-  const light::Update& update
-) noexcept {
-  assert(light::IsValidMask(update.mask()));
-  bytes[0] = std::to_underlying(update.mask());
-  bytes[1] = 0;
+struct DecodedUpdate {
+  light::Update update;
+  std::size_t consumed;
+};
 
-  auto data{bytes.subspan(2)};
-  for (const auto parameter : detail::kParameterOrder) {
-    const auto record{data.first<detail::kTransitionLength>()};
-    data = data.subspan(detail::kTransitionLength);
-    if (!light::Contains(update.mask(), parameter)) {
-      std::ranges::fill(record, 0);
+// Return zero without writing if the update is empty or the buffer too small.
+[[nodiscard]] constexpr std::size_t EncodeLightUpdate(
+  std::span<std::uint8_t> bytes, const light::Update& update
+) noexcept {
+  using detail::Operation;
+  const auto operations{detail::EncodeOperations(update)};
+  if (operations == 0 || bytes.size() < detail::UpdateLength(operations)) {
+    return 0;
+  }
+
+  WriteUint16LE(bytes, 0, operations);
+  std::size_t offset{sizeof(operations)};
+  for (std::size_t i{}; i < detail::kParameterOrder.size(); ++i) {
+    const auto operation{detail::GetOperation(operations, i)};
+    if (operation == Operation::Unchanged) {
       continue;
     }
-
-    const auto& value{update.transition(parameter)};
-    if (value.from) {
-      bytes[1] |= std::to_underlying(parameter);
+    const auto& value{update.transition(detail::kParameterOrder[i])};
+    if (operation == Operation::FadeFromTo) {
+      WriteUint16LE(bytes, offset, *value.from);
+      offset += 2;
     }
-    detail::EncodeTransition(record, value);
+    WriteUint16LE(bytes, offset, value.to);
+    offset += 2;
+    if (operation != Operation::Set) {
+      WriteUint32LE(bytes, offset, value.duration);
+      offset += 4;
+      bytes[offset++] = std::to_underlying(value.easing);
+    }
   }
+  return offset;
 }
 
-[[nodiscard]] constexpr std::optional<light::Update> DecodeLightUpdate(
-  std::span<const std::uint8_t, kLightUpdateLength> bytes
+// Decode one prefix. A standalone packet must also check consumed == size.
+[[nodiscard]] constexpr std::optional<DecodedUpdate> DecodeLightUpdate(
+  std::span<const std::uint8_t> bytes
 ) noexcept {
-  const auto mask{static_cast<light::Parameter>(bytes[0])};
-  const auto from_mask{static_cast<light::Parameter>(bytes[1])};
-  if (!light::IsValidMask(mask) || !light::Contains(mask, from_mask)) {
+  using detail::Operation;
+  if (bytes.size() < sizeof(detail::Operations)) {
+    return std::nullopt;
+  }
+  const auto operations{ReadUint16LE(bytes, 0)};
+  if (operations == 0 || (operations >> (2 * detail::kParameterOrder.size())) ||
+      bytes.size() < detail::UpdateLength(operations)) {
     return std::nullopt;
   }
 
-  light::Update update{};
-  auto data{bytes.subspan(2)};
-  for (const auto parameter : detail::kParameterOrder) {
-    const auto record{data.first<detail::kTransitionLength>()};
-    data = data.subspan(detail::kTransitionLength);
-    if (!light::Contains(mask, parameter)) {
+  light::Update update;
+  std::size_t offset{sizeof(operations)};
+  for (std::size_t i{}; i < detail::kParameterOrder.size(); ++i) {
+    const auto operation{detail::GetOperation(operations, i)};
+    if (operation == Operation::Unchanged) {
       continue;
     }
-
-    const auto value{
-      detail::DecodeTransition(record, light::Contains(from_mask, parameter))
-    };
-    if (!value) {
-      return std::nullopt;
+    light::Transition value{};
+    if (operation == Operation::FadeFromTo) {
+      value.from = ReadUint16LE(bytes, offset);
+      offset += 2;
     }
-    update.Assign(parameter, *value);
+    value.to = ReadUint16LE(bytes, offset);
+    offset += 2;
+    if (operation != Operation::Set) {
+      value.duration = ReadUint32LE(bytes, offset);
+      offset += 4;
+      value.easing = static_cast<animation::Easing>(bytes[offset++]);
+      if (value.duration == 0 || !animation::IsValidEasing(value.easing)) {
+        return std::nullopt;
+      }
+    }
+    update.Assign(detail::kParameterOrder[i], value);
   }
-  return update;
+  return DecodedUpdate{update, offset};
 }
 
 }  // namespace protocol
