@@ -1,7 +1,9 @@
+#include <algorithm>
 #include <array>
 #include <expected>
 #include <optional>
-#include <string_view>
+#include <initializer_list>
+#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -359,6 +361,16 @@ void TestSecondGoFaultOverridesSuccess() {
   TEST_ASSERT_FALSE(Link::HasTarget(Target::Single));
 }
 
+namespace usb = controller::serial;
+using usb::Command;
+using usb::Status;
+
+struct Exchange {
+  Command command;
+  Status expected;
+  usb::Bytes payload{};
+};
+
 template <typename Scenario>
 struct TestPolicy {
   using Transport = FakeTransport<Scenario>;
@@ -366,57 +378,90 @@ struct TestPolicy {
   using Serial = TestPolicy;
 
   inline static timing::LocalTime now{};
-  inline static std::string_view input;
-  inline static std::string_view expected;
+  inline static std::span<const Exchange> script;
+  inline static std::uint32_t id{};
+  inline static bool waiting{};
 
-  static timing::LocalTime Now() {
-    return now;
-  }
-
+  static timing::LocalTime Now() { return now; }
   static void DelayMs(std::uint32_t) {}
 
-  static int Read(char& c, bool) {
-    if (input.empty()) {
+  static int Read(std::span<std::uint8_t> bytes, bool) {
+    if (script.empty()) {
       return -1;
     }
-    c = input.front();
-    input.remove_prefix(1);
-    // Deliver the Prepare reply during the final read of the GO line.
-    if (c == '\n' && Transport::deferred_reply) {
+    if (!waiting) {
+      waiting = true;
+      const auto& step{script.front()};
+      const auto size{usb::Encode(bytes, {
+        std::to_underlying(step.command), ++id, step.payload
+      })};
+      // Split before the delimiter to exercise polling during a frame.
+      return static_cast<int>(size) - 1;
+    }
+    bytes[0] = 0;
+    // Deliver the reply during the final read of GO.
+    if (Transport::deferred_reply) {
       Transport::reply = std::exchange(Transport::deferred_reply, std::nullopt);
     }
     return 1;
   }
 
-  static void Write(std::string_view reply) {
-    TEST_ASSERT_TRUE(expected.starts_with(reply));
-    expected.remove_prefix(reply.size());
-    if (reply == "ADA ERR RADIO_FAULT\r\n") {
+  static void Write(usb::Bytes reply) {
+    std::array<std::uint8_t, 64> buffer{};
+    TEST_ASSERT_TRUE(waiting && !reply.empty() && reply.size() <= buffer.size());
+    TEST_ASSERT_EQUAL_UINT32(0, reply.back());
+    std::ranges::copy(reply, buffer.begin());
+    const auto frame{usb::Decode(std::span{buffer}.first(reply.size() - 1))};
+    const auto& step{script.front()};
+    TEST_ASSERT_TRUE(frame && frame->id == id && !frame->payload.empty());
+    TEST_ASSERT_EQUAL_HEX8(std::to_underlying(step.command) | 0x80, frame->opcode);
+    TEST_ASSERT_EQUAL_HEX8(std::to_underlying(step.expected), frame->payload[0]);
+    const auto data{frame->payload.subspan(1)};
+    if (step.expected == Status::Preparing || step.expected == Status::Ready ||
+        step.expected == Status::Failed) {
+      TEST_ASSERT_TRUE(data.size() >= 8);
+      TEST_ASSERT_TRUE(protocol::DecodeCueKey(data.first<8>()) == kKey);
+      if (step.expected != Status::Preparing) {
+        TEST_ASSERT_TRUE(data.size() >= 12);
+        TEST_ASSERT_EQUAL_UINT32(1, protocol::ReadUint32LE(data, 8));
+      }
+      if (step.expected == Status::Ready) {
+        TEST_ASSERT_EQUAL_UINT32(20, data.size());
+        TEST_ASSERT_EQUAL_UINT32(0, protocol::ReadUint32LE(data, 12));
+      }
+    } else if (step.command == Command::Ping && step.expected == Status::Ok) {
+      constexpr std::array<std::uint8_t, 3> suffix{4, 5, 6};
+      TEST_ASSERT_TRUE(std::ranges::equal(data, suffix));
+    } else {
+      TEST_ASSERT_TRUE(data.empty());
+    }
+    if (step.expected == Status::RadioFault) {
       now += controller::manual::kCooldown;
     }
+    waiting = false;
+    script = script.subspan(1);
   }
 
-  static void Run(std::string_view commands, std::string_view responses) {
-    input = commands;
-    expected = responses;
+  static void Run(std::initializer_list<Exchange> exchanges) {
+    script = exchanges;
     TEST_ASSERT_EQUAL_INT(ESP_OK, Radio::Init());
     static controller::Application<TestPolicy> application{kKey.session_id};
     application.Run();
-    TEST_ASSERT_TRUE(expected.empty());
-    TEST_ASSERT_TRUE(input.empty());
+    TEST_ASSERT_TRUE(script.empty() && !waiting);
   }
 };
 
+constexpr std::array<std::uint8_t, 8> kGoKey{17, 0, 0, 0, 1, 0, 0, 0};
+
 void TestApplicationPreparesAndBroadcastsGo() {
   using Policy = TestPolicy<struct Confirmed>;
-  Policy::Run(
-    "ping\nprepare fade\nstatus\ngo 00000011 00000001\nstatus\n",
-    "ADA OK PONG 040506\r\n"
-    "ADA OK PREPARING 00000011 00000001\r\n"
-    "ADA OK READY 00000011 00000001 0 1\r\n"
-    "ADA OK BROADCAST\r\n"
-    "ADA OK IDLE\r\n"
-  );
+  Policy::Run({
+    {Command::Ping, Status::Ok},
+    {Command::PrepareFade, Status::Preparing},
+    {Command::Status, Status::Ready},
+    {Command::Go, Status::Ok, kGoKey},
+    {Command::Status, Status::Idle},
+  });
   TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::broadcasts);
   TEST_ASSERT_EQUAL_UINT32(4, Policy::Transport::sends);
 }
@@ -424,40 +469,51 @@ void TestApplicationPreparesAndBroadcastsGo() {
 void TestQueuedConflictBlocksGo() {
   using Policy = TestPolicy<struct Conflict>;
   Policy::Transport::deferred_status = CommandId::ResponseConflict;
-  Policy::Run(
-    "ping\nprepare fade\ngo 00000011 00000001\nstatus\n",
-    "ADA OK PONG 040506\r\n"
-    "ADA OK PREPARING 00000011 00000001\r\n"
-    "ADA ERR CUE\r\n"
-    "ADA OK FAILED 00000011 00000001 - 1\r\n"
-  );
+  Policy::Run({
+    {Command::Ping, Status::Ok},
+    {Command::PrepareFade, Status::Preparing},
+    {Command::Go, Status::Cue, kGoKey},
+    {Command::Status, Status::Failed},
+  });
   TEST_ASSERT_EQUAL_UINT32(0, Policy::Transport::broadcasts);
 }
 
 void TestQueuedAckConfirmsGo() {
   using Policy = TestPolicy<struct ConfirmAtGo>;
   Policy::Transport::deferred_status = CommandId::ResponseOk;
-  Policy::Run(
-    "ping\nprepare fade\ngo 00000011 00000001\n",
-    "ADA OK PONG 040506\r\n"
-    "ADA OK PREPARING 00000011 00000001\r\n"
-    "ADA OK BROADCAST\r\n"
-  );
+  Policy::Run({
+    {Command::Ping, Status::Ok},
+    {Command::PrepareFade, Status::Preparing},
+    {Command::Go, Status::Ok, kGoKey},
+  });
   TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::broadcasts);
 }
 
 void TestRadioFaultConsumesGo() {
   using Policy = TestPolicy<struct FaultAtGo>;
   Policy::Transport::second_go_error = SendError::Fault;
-  Policy::Run(
-    "ping\nprepare fade\ngo 00000011 00000001\ngo 00000011 00000001\nstatus\n",
-    "ADA OK PONG 040506\r\n"
-    "ADA OK PREPARING 00000011 00000001\r\n"
-    "ADA ERR RADIO_FAULT\r\n"
-    "ADA ERR CUE\r\n"
-    "ADA OK IDLE\r\n"
-  );
+  Policy::Run({
+    {Command::Ping, Status::Ok},
+    {Command::PrepareFade, Status::Preparing},
+    {Command::Go, Status::RadioFault, kGoKey},
+    {Command::Go, Status::Cue, kGoKey},
+    {Command::Status, Status::Idle},
+  });
   TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::broadcasts);
+}
+
+void TestMalformedRequestsHaveNoEffect() {
+  using Policy = TestPolicy<struct Invalid>;
+  constexpr std::array<std::uint8_t, 8> zero{};
+  Policy::Run({
+    {Command::Go, Status::InvalidPayload},
+    {Command::Go, Status::InvalidPayload, zero},
+    {Command::Ping, Status::InvalidPayload, kGoKey},
+    {Command::FadeAll, Status::InvalidPayload, kGoKey},
+    {static_cast<Command>(0x70), Status::Unknown},
+    {Command::Echo, Status::Ok},
+  });
+  TEST_ASSERT_EQUAL_UINT32(0, Policy::Transport::sends);
 }
 
 }  // namespace
@@ -483,6 +539,7 @@ int RunControllerRadioTests() {
   RUN_TEST(TestQueuedConflictBlocksGo);
   RUN_TEST(TestQueuedAckConfirmsGo);
   RUN_TEST(TestRadioFaultConsumesGo);
+  RUN_TEST(TestMalformedRequestsHaveNoEffect);
   return UNITY_END();
 }
 

@@ -2,7 +2,7 @@
 
 #include <cstdint>
 #include <expected>
-#include <string_view>
+#include <span>
 
 #include <esp_err.h>
 #include <freertos/FreeRTOS.h>
@@ -35,8 +35,8 @@ class UsbSerial {
   UsbSerial() = delete;
 
   [[nodiscard]] static esp_err_t Init() noexcept;
-  [[nodiscard]] static int Read(char& c, bool pending);
-  static void Write(std::string_view reply);
+  [[nodiscard]] static int Read(std::span<std::uint8_t> bytes, bool pending);
+  static void Write(std::span<const std::uint8_t> reply);
 };
 
 struct ControllerPolicy {

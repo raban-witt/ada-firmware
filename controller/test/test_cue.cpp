@@ -8,7 +8,6 @@
 #include "controller/cue.hpp"
 #include "controller/manual.hpp"
 #include "controller/preparation.hpp"
-#include "controller/serial.hpp"
 #include "espnow/types.hpp"
 #include "tests.hpp"
 
@@ -157,24 +156,6 @@ void TestNewPrepareResetsMetrics() {
   cue.Sent(2, kDeadline);
   cue.HandleReply({kPeer, 2, CommandId::ResponseOk, kDeadline});
   TEST_ASSERT_TRUE(cue.latency() == timing::Duration::zero());
-}
-
-void TestTaggedGoFullRange() {
-  controller::serial::Reader reader;
-  for (char c : std::string_view{"@0123abcd go FFFFFFFF 80000000"}) {
-    TEST_ASSERT_FALSE(reader.Push(c).has_value());
-  }
-  const auto request{reader.Push('\n')};
-  TEST_ASSERT_TRUE(request.has_value());
-  const protocol::CueKey expected{0xffffffffu, 0x80000000u};
-  TEST_ASSERT_TRUE(controller::serial::ParseGo(request->command) == expected);
-}
-
-void TestRejectMalformedGo() {
-  for (auto input : {"go", "go 1 1", "go 00000000 00000001", "go 00000001 00000000",
-                     "go 00000001 0000001Z", "go 00000001 00000001 "}) {
-    TEST_ASSERT_FALSE(controller::serial::ParseGo(input).has_value());
-  }
 }
 
 void TestCancelKeepsKeySequence() {
@@ -378,8 +359,6 @@ int RunControllerCueTests() {
   RUN_TEST(TestGoCancelsPendingRetry);
   RUN_TEST(TestSendFailureAndRadioFault);
   RUN_TEST(TestNewPrepareResetsMetrics);
-  RUN_TEST(TestTaggedGoFullRange);
-  RUN_TEST(TestRejectMalformedGo);
   RUN_TEST(TestCancelKeepsKeySequence);
   RUN_TEST(TestSharedKeyAndOwnedUpdates);
   RUN_TEST(TestMissingFirstReceiverContinuesInSamePoll);

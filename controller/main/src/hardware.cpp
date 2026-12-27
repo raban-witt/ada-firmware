@@ -142,11 +142,13 @@ esp_err_t UsbSerial::Init() noexcept {
   return usb_serial_jtag_driver_install(&config);
 }
 
-int UsbSerial::Read(char& c, bool pending) {
-  return usb_serial_jtag_read_bytes(&c, 1, pending ? 1 : portMAX_DELAY);
+int UsbSerial::Read(std::span<std::uint8_t> bytes, bool pending) {
+  return usb_serial_jtag_read_bytes(
+    bytes.data(), bytes.size(), pending ? 1 : portMAX_DELAY
+  );
 }
 
-void UsbSerial::Write(std::string_view reply) {
+void UsbSerial::Write(std::span<const std::uint8_t> reply) {
   const auto written{usb_serial_jtag_write_bytes(
     reply.data(), reply.size(), pdMS_TO_TICKS(500)
   )};

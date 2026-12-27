@@ -4,8 +4,8 @@
 #include <chrono>
 #include <cstdint>
 #include <span>
-#include <string_view>
 
+#include "controller/serial.hpp"
 #include "light/update.hpp"
 
 namespace controller::manual {
@@ -39,21 +39,19 @@ struct Step {
   light::Update update;
 };
 
-inline constexpr std::string_view kFadeAll{"fade all"};
-
 inline constexpr std::array kSingle{Step{0, kFade}};
 inline constexpr std::array kCut{Step{0, kFade}, Step{kFollowUpMs, kOff}};
 inline constexpr std::array kTo{Step{0, kFade}, Step{kFollowUpMs, kShorten}};
 
 [[nodiscard]] constexpr std::span<const Step>
-Steps(std::string_view input) noexcept {
-  if (input == "fade" || input == kFadeAll) {
+Steps(serial::Command input) noexcept {
+  if (input == serial::Command::Fade || input == serial::Command::FadeAll) {
     return kSingle;
   }
-  if (input == "cut") {
+  if (input == serial::Command::Cut) {
     return kCut;
   }
-  if (input == "to") {
+  if (input == serial::Command::To) {
     return kTo;
   }
   return {};

@@ -1,57 +1,111 @@
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <span>
+
 #include <unity.h>
 
 #include "controller/serial.hpp"
+#include "protocol/go.hpp"
 #include "tests.hpp"
 
 namespace tests {
 namespace {
 
-using controller::serial::Reader;
+using namespace controller::serial;
 
-void Feed(Reader& reader, std::string_view input) {
-  for (char c : input) {
-    TEST_ASSERT_FALSE(reader.Push(c).has_value());
+// Keep maximum-size buffers off the target test stack.
+Reader reader;
+std::array<std::uint8_t, MaxFrameSize(kMaxPayload)> wire{};
+std::array<std::uint8_t, kMaxPayload> payload{};
+
+constexpr std::array<std::uint8_t, 19> kGo{
+  3, 6, 0x78, 7, 0x34, 0x12, 0xFF, 0xFF, 0xFF, 0xFF,
+  1, 1, 6, 0x80, 0x56, 0x85, 0x9C, 0x19, 0
+};
+
+void TestCrc32Reference() {
+  constexpr std::array<std::uint8_t, 9> digits{
+    '1', '2', '3', '4', '5', '6', '7', '8', '9'
+  };
+  TEST_ASSERT_EQUAL_HEX32(0xCBF43926u, Crc32(digits));
+  TEST_ASSERT_EQUAL_HEX32(0, Crc32({}));
+}
+
+void TestBinaryGoLayout() {
+  constexpr protocol::Go go{{0xFFFFFFFFu, 0x80000000u}};
+  std::array<std::uint8_t, 8> key{};
+  TEST_ASSERT_EQUAL_UINT32(8, go.Encode(key));
+  const auto size{Encode(wire, {6, 0x12340078, key})};
+  TEST_ASSERT_EQUAL_UINT32(kGo.size(), size);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(kGo.data(), wire.data(), size);
+  for (auto byte : std::span{kGo}.first(kGo.size() - 1)) {
+    TEST_ASSERT_FALSE(reader.Push(byte).has_value());
+  }
+  const auto frame{reader.Push(0)};
+  TEST_ASSERT_TRUE(frame && frame->opcode == 6 && frame->id == 0x12340078);
+  TEST_ASSERT_TRUE(protocol::Go::Decode(frame->payload) == go);
+}
+
+void TestCobsBoundaries() {
+  for (auto value : {0, 0xFF}) {
+    payload.fill(value);
+    for (auto n : {0, 1, 248, 249, 250, 253, 254, 255, 508, 4096}) {
+      const auto data{std::span{payload}.first(n)};
+      const auto size{Encode(wire, {1, 0xFFFFFFFFu, data})};
+      TEST_ASSERT_TRUE(size > 0 && size <= MaxFrameSize(n));
+      TEST_ASSERT_EQUAL_UINT32(0, wire[size - 1]);
+      const auto frame{Decode(std::span{wire}.first(size - 1))};
+      TEST_ASSERT_TRUE(frame && std::ranges::equal(frame->payload, data));
+    }
   }
 }
 
-void TestManualLine() {
-  Reader reader;
-  Feed(reader, "\r\nfade");
-  const auto request{reader.Push('\r')};
-  TEST_ASSERT_TRUE(request && request->tag.empty());
-  TEST_ASSERT_TRUE(request->command == "fade");
-  Feed(reader, "\n");
+void TestCorruptionIsDiscarded() {
+  for (std::size_t i{}; i < kGo.size() - 1; ++i) {
+    auto packet{kGo};
+    packet[i] ^= 0x40;
+    for (auto byte : packet) {
+      TEST_ASSERT_FALSE(reader.Push(byte).has_value());
+    }
+  }
 }
 
-void TestTaggedLine() {
-  Reader reader;
-  Feed(reader, "@0123abcd ");
-  Feed(reader, "ping");
-  const auto request{reader.Push('\n')};
-  TEST_ASSERT_TRUE(request && request->tag == "@0123abcd");
-  TEST_ASSERT_TRUE(request->command == "ping");
+void TestReaderResynchronizes() {
+  for (auto byte : {0, 0, 4, 1, 0, 255, 1, 2, 0}) {
+    TEST_ASSERT_FALSE(reader.Push(byte).has_value());
+  }
+  for (std::size_t i{}; i < wire.size(); ++i) {
+    TEST_ASSERT_FALSE(reader.Push(1).has_value());
+  }
+  for (auto byte : kGo) {
+    TEST_ASSERT_FALSE(reader.Push(byte).has_value());
+  }
+  for (int i{}; i < 2; ++i) {
+    for (auto byte : kGo) {
+      TEST_ASSERT_TRUE(reader.Push(byte).has_value() == (byte == 0));
+    }
+  }
 }
 
-void TestInvalidTags() {
-  Reader reader;
-  Feed(reader, "@123 cut\n@1234567z to\n@12345678fade\n@12345678 \n");
-}
-
-void TestDiscardOverflowUntilDelimiter() {
-  Reader reader;
-  Feed(reader, "@12345678 012345678901234567890123456789fade\nping");
-  const auto request{reader.Push('\n')};
-  TEST_ASSERT_TRUE(request && request->command == "ping");
+void TestEncoderBounds() {
+  std::array<std::uint8_t, MaxFrameSize(0) - 1> small{};
+  const auto before{small};
+  TEST_ASSERT_EQUAL_UINT32(0, Encode(small, {1, 0, {}}));
+  TEST_ASSERT_TRUE(small == before);
+  TEST_ASSERT_EQUAL_UINT32(0, Encode(small, {1, 0, wire}));
 }
 
 }  // namespace
 
 int RunSerialTests() {
   UNITY_BEGIN();
-  RUN_TEST(TestManualLine);
-  RUN_TEST(TestTaggedLine);
-  RUN_TEST(TestInvalidTags);
-  RUN_TEST(TestDiscardOverflowUntilDelimiter);
+  RUN_TEST(TestCrc32Reference);
+  RUN_TEST(TestBinaryGoLayout);
+  RUN_TEST(TestCobsBoundaries);
+  RUN_TEST(TestCorruptionIsDiscarded);
+  RUN_TEST(TestReaderResynchronizes);
+  RUN_TEST(TestEncoderBounds);
   return UNITY_END();
 }
 

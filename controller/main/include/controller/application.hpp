@@ -1,14 +1,17 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
-#include <cstdio>
-#include <string_view>
+#include <cstdint>
+#include <span>
+#include <utility>
 
 #include "controller/cue.hpp"
 #include "controller/manual.hpp"
 #include "controller/radio.hpp"
 #include "controller/serial.hpp"
+#include "protocol/go.hpp"
 #include "timing/time.hpp"
 
 namespace controller {
@@ -20,23 +23,21 @@ class Application {
       : cue_{session_id} {}
 
   void Run() {
-    serial::Reader reader;
+    std::array<std::uint8_t, 64> bytes{};
     while (true) {
       // USB wakes us immediately. Only poll while a unicast is outstanding.
       const bool pending{cue_.state() == CueState::Preparing};
       if (pending) {
         PollCue();
       }
-      char c{};
-      const auto count{Serial::Read(c, pending)};
-      if (count == 0 && pending) {
-        continue;
-      }
-      if (count != 1) {
+      const auto count{Serial::Read(bytes, pending)};
+      if (count < 0 || (!pending && count == 0)) {
         return;
       }
-      if (const auto request{reader.Push(c)}) {
-        Handle(*request);
+      for (int i{}; i < count; ++i) {
+        if (const auto frame{reader_.Push(bytes[i])}) {
+          Handle(*frame);
+        }
       }
     }
   }
@@ -44,77 +45,104 @@ class Application {
  private:
   using Radio = typename Policy::Radio;
   using Serial = typename Policy::Serial;
+  using Command = serial::Command;
+  using Status = serial::Status;
 
-  const char* Status() const {
-    switch (cue_.state()) {
-      case CueState::Preparing:
-        return "OK PREPARING";
-      case CueState::Ready:
-        return "OK READY";
-      case CueState::Unconfirmed:
-        return "OK UNCONFIRMED";
-      case CueState::Failed:
-        return "OK FAILED";
-      case CueState::Idle:
-        return "OK IDLE";
+  static_assert(
+    1 + kMaxCueEntries *
+          (espnow::kMacAddressLength + protocol::kMaxLightUpdateLength) <=
+    serial::kMaxPayload
+  );
+
+  // Status byte, key, attempts and optional microseconds.
+  static constexpr std::size_t kKeyEnd{1 + protocol::CueKey::kLength};
+  static constexpr std::size_t kAttemptsEnd{kKeyEnd + sizeof(std::uint32_t)};
+  static constexpr std::size_t kReadySize{kAttemptsEnd + sizeof(std::uint64_t)};
+  static constexpr auto kReplySize{std::max(kReadySize, 1 + 3 * kReplyDepth)};
+
+  struct Response {
+    std::array<std::uint8_t, kReplySize> bytes{};
+    std::size_t size{1};
+  };
+
+  Status CueStatus(Response& reply) const {
+    const auto state{cue_.state()};
+    if (state == CueState::Idle) {
+      return Status::Idle;
     }
-    return "ERR STATE";
+    auto data{std::span{reply.bytes}};
+    protocol::EncodeCueKey(
+      data.template subspan<1, protocol::CueKey::kLength>(),
+      cue_.prepare().key
+    );
+    reply.size = kKeyEnd;
+    if (state == CueState::Preparing) {
+      return Status::Preparing;
+    }
+    protocol::WriteUint32LE(data, kKeyEnd, cue_.attempts());
+    reply.size = kAttemptsEnd;
+    if (const auto latency{cue_.latency()}) {
+      const auto us{static_cast<std::uint64_t>(latency->count())};
+      protocol::WriteUint32LE(
+        data,
+        kAttemptsEnd,
+        static_cast<std::uint32_t>(us)
+      );
+      protocol::WriteUint32LE(
+        data,
+        kAttemptsEnd + 4,
+        static_cast<std::uint32_t>(us >> 32)
+      );
+      reply.size = kReadySize;
+      return Status::Ready;
+    }
+    return state == CueState::Failed ? Status::Failed : Status::Unconfirmed;
   }
 
-  const char* Go(std::string_view input) {
-    const auto key{serial::ParseGo(input)};
-    if (!key) {
-      return "ERR KEY";
-    }
+  Status Go(protocol::CueKey key) {
     const auto now{Policy::Now()};
     if (now < next_command_at_) {
-      return "ERR COOLDOWN";
+      return Status::Cooldown;
     }
     if (cue_.state() == CueState::Preparing) {
-      // A reply may have arrived while reading the end of the GO line.
+      // A reply may have arrived while reading the end of the GO frame.
       ProcessReplies();
     }
     const bool ready{cue_.state() == CueState::Ready};
-    if (!cue_.TakeGo(*key)) {
-      return "ERR CUE";
+    if (!cue_.TakeGo(key)) {
+      return Status::Cue;
     }
     next_command_at_ = now + manual::kCooldown;
-    const auto result{Radio::BroadcastGo(*key)};
+    const auto result{Radio::BroadcastGo(key)};
     if (!result) {
-      return result.error() == SendError::Fault ? "ERR RADIO_FAULT"
-                                                : "ERR SEND";
+      return result.error() == SendError::Fault ? Status::RadioFault
+                                                : Status::Send;
     }
-    return ready ? "OK BROADCAST" : "OK BROADCAST UNCONFIRMED";
+    return ready ? Status::Ok : Status::BroadcastUnconfirmed;
   }
 
-  const char* PrepareFade() {
-    if (cue_.state() == CueState::Preparing) {
-      return "ERR BUSY";
-    }
+  Status PrepareFade(Response& reply) {
     if (!Radio::HasTarget(Target::Single)) {
-      return "ERR NO_TARGET";
+      return Status::NoTarget;
     }
     if (!cue_.Begin(Radio::selected_peer(), manual::kFade)) {
-      return "ERR SESSION";
+      return Status::Session;
     }
-    return Status();
+    return CueStatus(reply);
   }
 
-  const char* ExecuteManual(std::string_view input) {
-    if (input == "echo") {
-      return "OK ECHO";
-    }
+  Status ExecuteManual(Command input) {
     const auto steps{manual::Steps(input)};
     if (steps.empty()) {
-      return "ERR UNKNOWN";
+      return Status::Unknown;
     }
-    const auto target{input == manual::kFadeAll ? Target::All : Target::Single};
+    const auto target{input == Command::FadeAll ? Target::All : Target::Single};
     if (!Radio::HasTarget(target)) {
-      return "ERR NO_TARGET";
+      return Status::NoTarget;
     }
     const auto now{Policy::Now()};
     if (now < next_command_at_) {
-      return "ERR COOLDOWN";
+      return Status::Cooldown;
     }
     next_command_at_ = now + manual::kCooldown;
 
@@ -123,98 +151,67 @@ class Application {
         Policy::DelayMs(step.delay_ms);
       }
       if (!Radio::Send(target, step.update)) {
-        return "ERR SEND";
+        return Status::Send;
       }
     }
-    return target == Target::All ? "OK BROADCAST" : "OK SENT";
+    return Status::Ok;
   }
 
-  void Handle(serial::Request request) {
-    const auto tag{request.tag.empty() ? std::string_view{"ADA"} : request.tag};
-    // Six hex digits plus a space for each responding MAC suffix.
-    constexpr auto kDiscoverySize{8 + 7 * kReplyDepth};
-    constexpr auto kStatusSize{
-      sizeof("OK UNCONFIRMED 00000000 00000000 9223372036854775807 4294967295")
-    };
-    char response[std::max(kDiscoverySize, kStatusSize)]{};
-    const char* result{};
-    const auto input{request.command};
-    if (input == "status" || input == "prepare fade") {
-      result = input == "status" ? Status() : PrepareFade();
-      if (cue_.state() != CueState::Idle &&
-          std::string_view{result}.starts_with("OK ")) {
-        const auto key{cue_.prepare().key};
-        const auto size{std::snprintf(
-          response,
-          sizeof(response),
-          "%s %08X %08X",
-          result,
-          static_cast<unsigned>(key.session_id),
-          static_cast<unsigned>(key.cue_id)
-        )};
-        if (size < 0 || static_cast<std::size_t>(size) >= sizeof(response)) {
-          return;
-        }
-        if (const auto latency{cue_.latency()}) {
-          std::snprintf(
-            response + size,
-            sizeof(response) - size,
-            " %lld %u",
-            static_cast<long long>(latency->count()),
-            cue_.attempts()
-          );
-        } else if (cue_.state() != CueState::Preparing) {
-          std::snprintf(
-            response + size,
-            sizeof(response) - size,
-            " - %u",
-            cue_.attempts()
-          );
-        }
-        result = response;
-      }
-    } else if (input.starts_with("go ")) {
-      result = Go(input);
-    } else if (cue_.state() == CueState::Preparing && input != "echo") {
-      result = "ERR BUSY";
-    } else if (input == "ping" || input == "ping all") {
+  Status Execute(serial::Frame frame, Response& reply) {
+    const auto command{static_cast<Command>(frame.opcode)};
+    if (command == Command::Go) {
+      const auto go{protocol::Go::Decode(frame.payload)};
+      return go ? Go(go->key) : Status::InvalidPayload;
+    }
+    if (!frame.payload.empty()) {
+      return Status::InvalidPayload;
+    }
+    if (command == Command::Echo) {
+      return Status::Ok;
+    }
+    if (command == Command::Status) {
+      return CueStatus(reply);
+    }
+    if (cue_.state() == CueState::Preparing) {
+      return Status::Busy;
+    }
+    if (command == Command::PrepareFade) {
+      return PrepareFade(reply);
+    }
+    if (command == Command::Ping || command == Command::PingAll) {
       cue_.Cancel();
-      const bool all{request.command == "ping all"};
-      const auto peers{Radio::Discover(all ? Target::All : Target::Single)};
-      if (peers) {
-        auto pos{std::snprintf(
-          response,
-          sizeof(response),
-          "%s",
-          all ? "OK ALL" : "OK PONG"
-        )};
-        for (std::size_t i{}; i < peers->count; ++i) {
-          pos += std::snprintf(
-            response + pos,
-            sizeof(response) - pos,
-            " %06X",
-            static_cast<unsigned>(peers->suffixes[i])
-          );
-        }
-        result = response;
-      } else {
-        result = "ERR DISCOVERY";
+      const auto peers{
+        Radio::Discover(command == Command::Ping ? Target::Single : Target::All)
+      };
+      if (!peers) {
+        return Status::Discovery;
       }
-    } else {
-      result = ExecuteManual(input);
+      for (std::size_t i{}; i < peers->count; ++i) {
+        for (auto shift : {16, 8, 0}) {
+          reply.bytes[reply.size++] =
+            static_cast<std::uint8_t>(peers->suffixes[i] >> shift);
+        }
+      }
+      return Status::Ok;
     }
-    char reply[sizeof(response) + 12]{};
-    const int size{std::snprintf(
-      reply,
-      sizeof(reply),
-      "%.*s %s\r\n",
-      static_cast<int>(tag.size()),
-      tag.data(),
-      result
+    return ExecuteManual(command);
+  }
+
+  void Handle(serial::Frame frame) {
+    if (frame.opcode & serial::kResponseBit) {
+      return;
+    }
+    Response reply;
+    reply.bytes[0] = std::to_underlying(Execute(frame, reply));
+    std::array<std::uint8_t, serial::MaxFrameSize(kReplySize)> bytes{};
+    const auto opcode{
+      static_cast<std::uint8_t>(frame.opcode | serial::kResponseBit)
+    };
+    const auto size{serial::Encode(
+      bytes,
+      {opcode, frame.id, std::span{reply.bytes}.first(reply.size)}
     )};
-    if (size > 0 && size < static_cast<int>(sizeof(reply))) {
-      Serial::Write({reply, static_cast<std::size_t>(size)});
-    }
+    Serial::Write(std::span{bytes}.first(size));
   }
 
   void ProcessReplies() {
@@ -239,6 +236,7 @@ class Application {
     }
   }
 
+  serial::Reader reader_;
   Cue cue_;
   timing::LocalTime next_command_at_{};
 };

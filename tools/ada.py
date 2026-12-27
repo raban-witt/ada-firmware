@@ -6,7 +6,7 @@ import fcntl
 import math
 import os
 import random
-import re
+import struct
 import secrets
 import select
 import statistics
@@ -14,6 +14,12 @@ import termios
 import time
 import tty
 from contextlib import contextmanager
+
+
+if __package__:
+    from . import ada_usb as usb
+else:
+    import ada_usb as usb
 
 
 @contextmanager
@@ -38,54 +44,46 @@ def console(path):
 
 
 def request(fd, command, timeout=4.0):
-    tag = b"@" + secrets.token_hex(4).encode()
-    frame = tag + b" " + command.encode("ascii") + b"\n"
+    name, payload = command, b""
+    if command.startswith("go "):
+        _, session, cue = command.split()
+        name = "go"
+        payload = struct.pack("<II", int(session, 16), int(cue, 16))
+    opcode = usb.COMMANDS[name]
+    tag = secrets.randbits(32)
+    frame = memoryview(usb.encode(opcode, tag, payload))
     deadline = time.monotonic() + timeout
-    if os.write(fd, frame) != len(frame):
-        raise OSError("Incomplete serial write. Reconnect and ping.")
-    pending = b""
+    while frame:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([], [fd], [], remaining)[1]:
+            raise TimeoutError("USB write timed out. Reconnect and ping.")
+        try:
+            written = os.write(fd, frame)
+        except BlockingIOError:
+            continue
+        if not written:
+            raise OSError("Controller disconnected")
+        frame = frame[written:]
+
+    pending = bytearray()
     while (remaining := deadline - time.monotonic()) > 0:
         if not select.select([fd], [], [], remaining)[0]:
             break
-        chunk = os.read(fd, 512)
+        try:
+            chunk = os.read(fd, 512)
+        except BlockingIOError:
+            continue
         if not chunk:
             raise OSError("Controller disconnected")
-        *lines, pending = (pending + chunk).split(b"\n")
-        if len(pending) > 4096:
-            raise OSError("Unterminated serial line")
-        for line in lines:
-            prefix, _, result = line.rstrip(b"\r").partition(b" ")
-            if prefix != tag:
+        for byte in chunk:
+            if byte:
+                if len(pending) <= usb.MAX_ENCODED:
+                    pending.append(byte)
                 continue
-            if re.fullmatch(rb"ERR [A-Z_]+", result):
-                return result.decode()
-            if command == "ping" and re.fullmatch(rb"OK PONG [0-9A-F]{6}", result):
-                return result.decode()
-            if command == "ping all" and re.fullmatch(rb"OK ALL( [0-9A-F]{6})+", result):
-                return result.decode()
-            if command == "prepare fade" and re.fullmatch(
-                rb"OK PREPARING [0-9A-F]{8} [0-9A-F]{8}", result
-            ):
-                return result.decode()
-            if command == "status":
-                if result == b"OK IDLE" or re.fullmatch(
-                    rb"OK PREPARING [0-9A-F]{8} [0-9A-F]{8}|"
-                    rb"OK READY [0-9A-F]{8} [0-9A-F]{8} [0-9]+ [1-9][0-9]*|"
-                    rb"OK (UNCONFIRMED|FAILED) [0-9A-F]{8} [0-9A-F]{8} - [1-9][0-9]*",
-                    result,
-                ):
-                    return result.decode()
-                raise OSError("Unexpected status. Check the S3 firmware version.")
-            if command.startswith("go ") and result in (
-                b"OK BROADCAST", b"OK BROADCAST UNCONFIRMED"
-            ):
-                return result.decode()
-            if command == "fade all" and result == b"OK BROADCAST":
-                return result.decode()
-            if command == "echo" and result == b"OK ECHO":
-                return result.decode()
-            if command in ("fade", "cut", "to") and result == b"OK SENT":
-                return result.decode()
+            response = usb.decode(pending)
+            pending.clear()
+            if response and response[:2] == (opcode | 0x80, tag):
+                return usb.reply(name, response[2])
     raise TimeoutError("No matching reply. Outcome unknown. No retry.")
 
 

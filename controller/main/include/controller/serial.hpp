@@ -1,72 +1,168 @@
 #pragma once
 
 #include <array>
-#include <charconv>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
-#include <string_view>
+#include <span>
+#include <utility>
 
-#include "protocol/cue_key.hpp"
+#include "protocol/serialization.hpp"
 
 namespace controller::serial {
 
-// Fixed-width hex keeps even a tagged GO inside the existing 32-byte line.
-[[nodiscard]] inline std::optional<protocol::CueKey>
-ParseGo(std::string_view command) noexcept {
-  if (command.size() != 20 || !command.starts_with("go ") || command[11] != ' ') {
-    return {};
-  }
-  protocol::CueKey key{};
-  const auto* start{command.data() + 3};
-  const auto session{std::from_chars(start, start + 8, key.session_id, 16)};
-  const auto cue{std::from_chars(start + 9, start + 17, key.cue_id, 16)};
-  if (session.ec != std::errc{} || session.ptr != start + 8 ||
-      cue.ec != std::errc{} || cue.ptr != start + 17 || !protocol::IsValid(key)) {
-    return {};
-  }
-  return key;
-}
+using Bytes = std::span<const std::uint8_t>;
+inline constexpr std::size_t kMaxPayload{4096};
+inline constexpr std::size_t kHeaderLength{5};
+inline constexpr std::size_t kOverhead{kHeaderLength + sizeof(std::uint32_t)};
+inline constexpr std::uint8_t kResponseBit{0x80};
 
-
-struct Request {
-  std::string_view tag;
-  std::string_view command;
+enum class Command : std::uint8_t {
+  Echo = 1,
+  Ping = 2,
+  PingAll = 3,
+  Status = 4,
+  PrepareFade = 5,
+  Go = 6,
+  Fade = 7,
+  FadeAll = 8,
+  Cut = 9,
+  To = 10,
 };
 
-// Views remain valid until the next character is pushed.
+enum class Status : std::uint8_t {
+  Ok = 0,
+  BroadcastUnconfirmed = 1,
+  Idle = 2,
+  Preparing = 3,
+  Ready = 4,
+  Unconfirmed = 5,
+  Failed = 6,
+  Unknown = 0x80,
+  InvalidPayload,
+  Busy,
+  NoTarget,
+  Discovery,
+  Session,
+  Cooldown,
+  Cue,
+  Send,
+  RadioFault,
+};
+
+struct Frame {
+  std::uint8_t opcode;
+  std::uint32_t id;
+  Bytes payload;
+};
+
+// CRC-32/ISO-HDLC, identical to zlib.crc32.
+[[nodiscard]] constexpr std::uint32_t Crc32(
+  Bytes bytes, std::uint32_t previous = 0
+) noexcept {
+  std::uint32_t crc{~previous};
+  for (auto byte : bytes) {
+    crc ^= byte;
+    for (unsigned bit{}; bit < 8; ++bit) {
+      crc = (crc >> 1) ^ ((crc & 1u) ? 0xEDB88320u : 0u);
+    }
+  }
+  return ~crc;
+}
+
+[[nodiscard]] constexpr std::size_t MaxFrameSize(std::size_t payload) noexcept {
+  const auto raw{kOverhead + payload};
+  return raw + raw / 254 + 2;
+}
+
+// Include the trailing delimiter. No heap allocation or partial output.
+[[nodiscard]] constexpr std::size_t Encode(
+  std::span<std::uint8_t> output, Frame frame
+) noexcept {
+  if (frame.payload.size() > kMaxPayload ||
+      output.size() < MaxFrameSize(frame.payload.size())) {
+    return 0;
+  }
+  std::array<std::uint8_t, kHeaderLength> header{frame.opcode};
+  protocol::WriteUint32LE(header, 1, frame.id);
+  std::size_t code{};
+  std::size_t end{1};
+  const auto append{[&](Bytes bytes) {
+    for (auto byte : bytes) {
+      if (byte != 0) {
+        output[end++] = byte;
+        if (end - code < 255) {
+          continue;
+        }
+      }
+      output[code] = static_cast<std::uint8_t>(end - code);
+      code = end++;
+    }
+  }};
+  append(header);
+  append(frame.payload);
+  std::array<std::uint8_t, 4> checksum{};
+  protocol::WriteUint32LE(checksum, 0, Crc32(frame.payload, Crc32(header)));
+  append(checksum);
+  output[code] = static_cast<std::uint8_t>(end - code);
+  output[end++] = 0;
+  return end;
+}
+
+// The input excludes the delimiter. COBS decoding never overtakes the read cursor.
+[[nodiscard]] constexpr std::optional<Frame> Decode(
+  std::span<std::uint8_t> bytes
+) noexcept {
+  std::size_t end{};
+  for (std::size_t i{}; i < bytes.size();) {
+    const auto code{bytes[i++]};
+    if (!code || code - 1u > bytes.size() - i) {
+      return {};
+    }
+    for (unsigned n{1}; n < code; ++n) {
+      const auto byte{bytes[i++]};
+      if (!byte) {
+        return {};
+      }
+      bytes[end++] = byte;
+    }
+    if (code != 255 && i < bytes.size()) {
+      bytes[end++] = 0;
+    }
+  }
+  if (end < kOverhead || end > kOverhead + kMaxPayload) {
+    return {};
+  }
+  const auto body{bytes.first(end - sizeof(std::uint32_t))};
+  if (protocol::ReadUint32LE(bytes, body.size()) != Crc32(body)) {
+    return {};
+  }
+  return Frame{
+    body[0], protocol::ReadUint32LE(body, 1), body.subspan(kHeaderLength)
+  };
+}
+
+// The returned payload borrows storage until the next Push().
 class Reader {
  public:
-  [[nodiscard]] std::optional<Request> Push(char c) noexcept {
-    if (c != '\r' && c != '\n') {
-      if (size_ < line_.size()) {
-        line_[size_++] = c;
+  [[nodiscard]] std::optional<Frame> Push(std::uint8_t byte) noexcept {
+    if (byte) {
+      if (size_ < buffer_.size()) {
+        buffer_[size_++] = byte;
       } else {
         overflow_ = true;
       }
       return {};
     }
-
-    const std::string_view line{line_.data(), size_};
-    size_ = 0;
-    if (overflow_) {
-      overflow_ = false;
+    const auto size{std::exchange(size_, 0)};
+    if (std::exchange(overflow_, false) || !size) {
       return {};
     }
-    if (line.empty()) {
-      return {};
-    }
-    if (!line.starts_with('@')) {
-      return Request{{}, line};
-    }
-    if (line.size() < 11 || line[9] != ' ' ||
-        line.substr(1, 8).find_first_not_of("0123456789abcdef") !=
-          std::string_view::npos) {
-      return {};
-    }
-    return Request{line.substr(0, 9), line.substr(10)};
+    return Decode(std::span{buffer_}.first(size));
   }
 
  private:
-  std::array<char, 32> line_{};
+  std::array<std::uint8_t, MaxFrameSize(kMaxPayload) - 1> buffer_{};
   std::size_t size_{};
   bool overflow_{};
 };
