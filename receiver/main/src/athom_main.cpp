@@ -16,7 +16,8 @@
 #include "maintenance/http.hpp"
 #include "output.hpp"
 #include "password.local.hpp"
-#include "prepare_stats_json.hpp"
+#include "stats_json.hpp"
+#include "stats_store.hpp"
 
 namespace {
 
@@ -105,17 +106,17 @@ using Action = std::array<char, 32>;
 }
 
 esp_err_t Stats(httpd_req_t* request) {
-  auto action{application::StatsAction::Read};
+  auto action{receiver::StatsAction::Read};
   if (request->method == HTTP_POST) {
     const auto header{ReadAction(request)};
     if (request->content_len != 0 || std::string_view{header.data()} != "begin-rssi") {
       return Reject(request);
     }
-    action = application::StatsAction::BeginRssiWindow;
+    action = receiver::StatsAction::BeginRssiWindow;
   }
-  receiver::PrepareStatsJson buffer{};
-  const auto snapshot{application::GetPrepareStats(action)};
-  const auto json{receiver::FormatPrepareStats(buffer, snapshot)};
+  receiver::StatsJson buffer{};
+  const auto snapshot{receiver::StatsStore::Snapshot(action)};
+  const auto json{receiver::FormatStats(buffer, snapshot)};
   if (json.empty()) {
     return httpd_resp_send_500(request);
   }

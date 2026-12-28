@@ -15,6 +15,7 @@
 #include "board.hpp"
 #include "light/engine.hpp"
 #include "queue.hpp"
+#include "stats_store.hpp"
 #include "timing/time.hpp"
 
 namespace output {
@@ -143,6 +144,7 @@ class Output {
 
  private:
   light::Engine engine_{};
+  protocol::CueKey last_applied_key_{};
 
   void ProcessUpdates() noexcept {
     ReceivedUpdate received{};
@@ -156,6 +158,14 @@ class Output {
       );
       const auto start{received.received_at.time_since_epoch().count()};
       engine_.Apply(received.update, start);
+      if (received.cue_key) {
+        const auto elapsed{timing::Now() - received.received_at};
+        receiver::StatsStore::Update([&](receiver::Stats& stats) {
+          receiver::RecordApplication(
+            stats.go, last_applied_key_, *received.cue_key, elapsed
+          );
+        });
+      }
     }
   }
 
@@ -209,6 +219,12 @@ bool Submit(const ReceivedUpdate& received) noexcept {
     return false;
   }
 
+  if (received.cue_key) {
+    const auto elapsed{timing::Now() - received.received_at};
+    receiver::StatsStore::Update([&](receiver::Stats& stats) {
+      receiver::RecordSubmission(stats.go, elapsed);
+    });
+  }
   xTaskNotifyGive(output_task);
 
   return true;

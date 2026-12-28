@@ -1,5 +1,6 @@
 #pragma once
 
+#include <expected>
 #include <optional>
 
 #include "light/update.hpp"
@@ -12,6 +13,8 @@ enum class PrepareResult {
   Duplicate,
   Conflict
 };
+
+enum class GoError { Unknown, Consumed, OutputFull };
 
 class CueSlot {
  public:
@@ -31,11 +34,13 @@ class CueSlot {
     return PrepareResult::Stored;
   }
 
-  [[nodiscard]] constexpr const light::Update* Find(
-    protocol::CueKey key
-  ) const noexcept {
-    if (key != last_accepted_key_ || !prepared_update_) {
-      return nullptr;
+  [[nodiscard]] constexpr std::expected<const light::Update*, GoError>
+  Find(protocol::CueKey key) const noexcept {
+    if (!protocol::IsValid(key) || key != last_accepted_key_) {
+      return std::unexpected{GoError::Unknown};
+    }
+    if (!prepared_update_) {
+      return std::unexpected{GoError::Consumed};
     }
 
     return &*prepared_update_;
@@ -52,5 +57,20 @@ class CueSlot {
   protocol::CueKey last_accepted_key_{};
   std::optional<light::Update> prepared_update_;
 };
+
+// Keep a prepared cue available for the second broadcast if the queue is full.
+template <typename Submit>
+[[nodiscard]] constexpr std::expected<void, GoError>
+DispatchGo(CueSlot& slot, protocol::CueKey key, Submit submit) {
+  const auto update{slot.Find(key)};
+  if (!update) {
+    return std::unexpected{update.error()};
+  }
+  if (!submit(**update)) {
+    return std::unexpected{GoError::OutputFull};
+  }
+  slot.Consume(key);
+  return {};
+}
 
 }  // namespace receiver

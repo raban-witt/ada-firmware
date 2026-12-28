@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <expected>
 
 #include <unity.h>
 
@@ -10,6 +11,7 @@ namespace {
 
 using protocol::CueKey;
 using receiver::CueSlot;
+using receiver::GoError;
 using receiver::PrepareResult;
 
 constexpr CueKey kKey{5, 42};
@@ -23,25 +25,26 @@ constexpr light::Update Red(std::uint16_t intensity) {
 
 void TestSlotInitiallyEmpty() {
   CueSlot slot;
-  TEST_ASSERT_TRUE(slot.Find(kKey) == nullptr);
+  TEST_ASSERT_TRUE(slot.Find({}) == std::unexpected{GoError::Unknown});
+  TEST_ASSERT_TRUE(slot.Find(kKey) == std::unexpected{GoError::Unknown});
   TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Stored);
-  TEST_ASSERT_TRUE(slot.Find(kKey) != nullptr);
-  TEST_ASSERT_TRUE(*slot.Find(kKey) == Red(1));
+  TEST_ASSERT_TRUE(slot.Find(kKey).has_value());
+  TEST_ASSERT_TRUE(**slot.Find(kKey) == Red(1));
 }
 
 void TestRetryAfterLostAck() {
   CueSlot slot;
   TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Stored);
   TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Duplicate);
-  TEST_ASSERT_TRUE(slot.Find(kKey) != nullptr);
+  TEST_ASSERT_TRUE(slot.Find(kKey).has_value());
 }
 
 void TestConflictPreservesOriginal() {
   CueSlot slot;
   TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Stored);
   TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(2)) == PrepareResult::Conflict);
-  TEST_ASSERT_TRUE(slot.Find(kKey) != nullptr);
-  TEST_ASSERT_TRUE(*slot.Find(kKey) == Red(1));
+  TEST_ASSERT_TRUE(slot.Find(kKey).has_value());
+  TEST_ASSERT_TRUE(**slot.Find(kKey) == Red(1));
 }
 
 void TestNewerCueSupersedesAndRejectsLateRetry() {
@@ -49,8 +52,8 @@ void TestNewerCueSupersedesAndRejectsLateRetry() {
   TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Stored);
   TEST_ASSERT_TRUE(slot.Prepare(kNext, Red(2)) == PrepareResult::Stored);
   TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Conflict);
-  TEST_ASSERT_TRUE(slot.Find(kKey) == nullptr);
-  TEST_ASSERT_TRUE(slot.Find(kNext) != nullptr);
+  TEST_ASSERT_TRUE(slot.Find(kKey) == std::unexpected{GoError::Unknown});
+  TEST_ASSERT_TRUE(slot.Find(kNext).has_value());
 }
 
 void TestNewSessionSupersedesHigherCueNumber() {
@@ -59,26 +62,26 @@ void TestNewSessionSupersedesHigherCueNumber() {
   TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Stored);
   TEST_ASSERT_TRUE(slot.Prepare(boot, Red(2)) == PrepareResult::Stored);
   TEST_ASSERT_TRUE(slot.Prepare(kNext, Red(3)) == PrepareResult::Conflict);
-  TEST_ASSERT_TRUE(slot.Find(boot) != nullptr);
-  TEST_ASSERT_TRUE(slot.Find(kKey) == nullptr);
+  TEST_ASSERT_TRUE(slot.Find(boot).has_value());
+  TEST_ASSERT_TRUE(slot.Find(kKey) == std::unexpected{GoError::Unknown});
 }
 
 void TestWrongGoDoesNotConsume() {
   CueSlot slot;
   TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Stored);
-  TEST_ASSERT_TRUE(slot.Find(kNext) == nullptr);
+  TEST_ASSERT_TRUE(slot.Find(kNext) == std::unexpected{GoError::Unknown});
   slot.Consume(kNext);
-  TEST_ASSERT_TRUE(slot.Find(kKey) != nullptr);
+  TEST_ASSERT_TRUE(slot.Find(kKey).has_value());
 }
 
 void TestConsumptionPreventsRearming() {
   CueSlot slot;
   TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Stored);
-  TEST_ASSERT_TRUE(slot.Find(kKey) != nullptr);
+  TEST_ASSERT_TRUE(slot.Find(kKey).has_value());
   slot.Consume(kKey);
-  TEST_ASSERT_TRUE(slot.Find(kKey) == nullptr);
+  TEST_ASSERT_TRUE(slot.Find(kKey) == std::unexpected{GoError::Consumed});
   TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Conflict);
-  TEST_ASSERT_TRUE(slot.Find(kKey) == nullptr);
+  TEST_ASSERT_TRUE(slot.Find(kKey) == std::unexpected{GoError::Consumed});
   TEST_ASSERT_TRUE(slot.Prepare(kNext, Red(1)) == PrepareResult::Stored);
 }
 

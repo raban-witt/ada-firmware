@@ -1,8 +1,11 @@
 #pragma once
 
+#include <optional>
+
 #include <esp_err.h>
 
 #include "light/update.hpp"
+#include "protocol/cue_key.hpp"
 #include "timing/time.hpp"
 
 namespace output {
@@ -10,6 +13,7 @@ namespace output {
 struct ReceivedUpdate {
   light::Update update;
   timing::LocalTime received_at;
+  std::optional<protocol::CueKey> cue_key{};
 };
 
 [[nodiscard]] esp_err_t Init() noexcept;

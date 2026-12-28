@@ -27,6 +27,7 @@
 #include "protocol.hpp"
 #include "queue.hpp"
 #include "reply_sender.hpp"
+#include "stats_store.hpp"
 #include "timing/time.hpp"
 
 namespace application {
@@ -39,8 +40,8 @@ using receiver::ReplyResult;
 
 receiver::ReplySender reply_sender;
 
-portMUX_TYPE stats_lock = portMUX_INITIALIZER_UNLOCKED;
-receiver::PrepareStats stats{};
+using receiver::Stats;
+using receiver::StatsStore;
 
 struct Reception {
   espnow::ReceivedPacket packet;
@@ -97,20 +98,27 @@ void HandleReceivedPacket(
     return;
   }
 
+  const bool go{header->command_id == protocol::CommandId::Go};
   if (prepare) {
     std::optional<std::int8_t> dbm;
     if (info->rx_ctrl) {
       dbm = static_cast<std::int8_t>(info->rx_ctrl->rssi);
     }
-    portENTER_CRITICAL(&stats_lock);
-    receiver::RecordReception(stats, dbm);
-    portEXIT_CRITICAL(&stats_lock);
+    StatsStore::Update([&](Stats& stats) {
+      receiver::RecordReception(stats.prepare, dbm);
+    });
+  } else if (go) {
+    StatsStore::Update([](Stats& stats) { ++stats.go.received; });
   }
   if (!rx_queue.Send(reception, 0)) {
-    if (prepare) {
-      portENTER_CRITICAL(&stats_lock);
-      ++stats.queue_dropped;
-      portEXIT_CRITICAL(&stats_lock);
+    if (prepare || go) {
+      StatsStore::Update([&](Stats& stats) {
+        if (prepare) {
+          ++stats.prepare.queue_dropped;
+        } else {
+          ++stats.go.queue_dropped;
+        }
+      });
     }
     rx_overflows.fetch_add(1, std::memory_order_relaxed);
   }
@@ -226,18 +234,18 @@ void HandlePrepare(
   // HandleReceivedPacket already checked the broadcast and target MAC.
   const auto reply{[&](CommandId status, PrepareResult result = PrepareResult::Conflict) {
     const auto processed{timing::Now()};
-    portENTER_CRITICAL(&stats_lock);
-    receiver::RecordPrepare(
-      stats, result, started - reception.received_at, processed - started
-    );
-    portEXIT_CRITICAL(&stats_lock);
+    StatsStore::Update([&](Stats& stats) {
+      receiver::RecordPrepare(
+        stats.prepare, result, started - reception.received_at, processed - started
+      );
+    });
 
     const auto sending{timing::Now()};
     const auto outcome{SendResponse(packet.source, header.packet_id, status)};
     const auto elapsed{timing::Now() - sending};
-    portENTER_CRITICAL(&stats_lock);
-    receiver::RecordReply(stats, outcome, elapsed);
-    portEXIT_CRITICAL(&stats_lock);
+    StatsStore::Update([&](Stats& stats) {
+      receiver::RecordReply(stats.prepare, outcome, elapsed);
+    });
   }};
   if (header.group_id != protocol::kNoGroup) {
     reply(CommandId::ResponseUnsupported);
@@ -268,22 +276,24 @@ void HandleGo(
   const Reception& reception,
   espnow::PayloadView payload
 ) {
-  if (!cue_controller || *cue_controller != reception.packet.source) {
-    return;
-  }
   const auto command{protocol::Go::Decode(payload)};
-  if (!command) {
+  if (!command || (cue_controller && *cue_controller != reception.packet.source)) {
+    StatsStore::Update([](Stats& stats) { ++stats.go.rejected; });
     return;
   }
-  const auto* update{cue_slot.Find(command->key)};
-  if (!update) {
-    return;
-  }
-
-  if (output::Submit({*update, reception.received_at})) {
-    cue_slot.Consume(command->key);
-  } else {
-    ESP_LOGW(kTag, "Output queue full, retained prepared cue");
+  // With no accepted Prepare the slot is empty, even for a valid GO.
+  const auto result{receiver::DispatchGo(
+    cue_slot, command->key, [&](const light::Update& update) {
+      return output::Submit({update, reception.received_at, command->key});
+    }
+  )};
+  if (!result) {
+    StatsStore::Update([&](Stats& stats) {
+      receiver::RecordGoError(stats.go, result.error());
+    });
+    if (result.error() == receiver::GoError::OutputFull) {
+      ESP_LOGW(kTag, "Output queue full, retained prepared cue");
+    }
   }
 }
 
@@ -377,16 +387,6 @@ void ApplicationTask(void*) {
 }
 
 }  // namespace
-
-receiver::PrepareStats GetPrepareStats(StatsAction action) noexcept {
-  portENTER_CRITICAL(&stats_lock);
-  if (action == StatsAction::BeginRssiWindow) {
-    receiver::BeginRssiWindow(stats);
-  }
-  const auto snapshot{stats};
-  portEXIT_CRITICAL(&stats_lock);
-  return snapshot;
-}
 
 esp_err_t Start() {
   const auto result{groups::storage::Load()};

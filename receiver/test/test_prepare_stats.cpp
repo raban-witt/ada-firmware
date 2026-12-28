@@ -7,7 +7,7 @@
 #include <unity.h>
 
 #include "prepare_stats.hpp"
-#include "prepare_stats_json.hpp"
+#include "stats_json.hpp"
 #include "tests.hpp"
 
 namespace tests {
@@ -124,7 +124,7 @@ void TestRssiZeroIsASample() {
   TEST_ASSERT_TRUE(stats.rssi.total_dbm == -128);
 }
 
-void TestPrepareStatsJson() {
+void TestStatsJson() {
   constexpr receiver::PrepareStats stats{
     1, 2, 3, 4, 5, 6, 7, 8, 9, {10, 11, 12}, {13, 14, 15}, {16, 5'000'000'000ULL, 18},
     {7, 1, -64, -64, -64}
@@ -135,16 +135,23 @@ void TestPrepareStatsJson() {
     R"("rssi":{"window":7,"count":1,"total_dbm":-64,"min_dbm":-64,"max_dbm":-64},)"
     R"("queue":{"count":10,"total_us":11,"max_us":12},)"
     R"("processing":{"count":13,"total_us":14,"max_us":15},)"
-    R"("ack":{"count":16,"total_us":5000000000,"max_us":18}}})" "\n"
+    R"("ack":{"count":16,"total_us":5000000000,"max_us":18}},)"
+    R"("go":{"received":20,"queue_dropped":1,"rejected":2,"unknown":3,)"
+    R"("duplicates":4,"output_full":5,"submitted":5,"applied":5,)"
+    R"("repeated_applications":1,"processing":{"count":5,"total_us":90,"max_us":30},)"
+    R"("application":{"count":5,"total_us":100,"max_us":40}}})" "\n"
   };
-  receiver::PrepareStatsJson buffer{};
-  TEST_ASSERT_TRUE(receiver::FormatPrepareStats(buffer, stats) == expected);
-  const auto empty{receiver::FormatPrepareStats(buffer, {})};
+  receiver::StatsJson buffer{};
+  constexpr receiver::GoStats go{
+    20, 1, 2, 3, 4, 5, 5, 5, 1, {5, 90, 30}, {5, 100, 40}
+  };
+  TEST_ASSERT_TRUE(receiver::FormatStats(buffer, {stats, go}) == expected);
+  const auto empty{receiver::FormatStats(buffer, {})};
   TEST_ASSERT_TRUE(empty.starts_with(R"({"prepare":{"received":0,)"));
   TEST_ASSERT_TRUE(empty.ends_with(R"("max_us":0}}})" "\n"));
 }
 
-void TestPrepareStatsJsonCapacity() {
+void TestStatsJsonCapacity() {
   constexpr auto max{std::numeric_limits<std::uint32_t>::max()};
   constexpr receiver::DurationStats duration{
     max, std::numeric_limits<std::uint64_t>::max(), max
@@ -153,8 +160,11 @@ void TestPrepareStatsJsonCapacity() {
     max, max, max, max, max, max, max, max, max, duration, duration, duration,
     {max, max, std::numeric_limits<std::int64_t>::min(), -128, -128}
   };
-  receiver::PrepareStatsJson buffer{};
-  const auto json{receiver::FormatPrepareStats(buffer, stats)};
+  receiver::StatsJson buffer{};
+  constexpr receiver::GoStats go{
+    max, max, max, max, max, max, max, max, max, duration, duration
+  };
+  const auto json{receiver::FormatStats(buffer, {stats, go})};
   TEST_ASSERT_TRUE(json.ends_with("}}}\n"));
   TEST_ASSERT_TRUE(json.find("18446744073709551615") != std::string_view::npos);
 }
@@ -171,8 +181,8 @@ int RunPrepareStatsTests() {
   RUN_TEST(TestRssiIncludesRetriesAndMissingMetadata);
   RUN_TEST(TestNewRssiWindowKeepsCounters);
   RUN_TEST(TestRssiZeroIsASample);
-  RUN_TEST(TestPrepareStatsJson);
-  RUN_TEST(TestPrepareStatsJsonCapacity);
+  RUN_TEST(TestStatsJson);
+  RUN_TEST(TestStatsJsonCapacity);
   return UNITY_END();
 }
 
