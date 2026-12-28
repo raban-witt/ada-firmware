@@ -508,8 +508,8 @@ struct TestPolicy {
     }
     TEST_ASSERT_TRUE(mode == step.delimiter);
     bytes[0] = 0;
-    // Deliver the reply during the final read of GO.
-    if (Transport::deferred_reply && script.front().command == Command::Go) {
+    // Direct tests inject the reply inside Send() instead.
+    if (Transport::deferred_reply && step.command != Command::Direct) {
       Transport::reply = std::exchange(Transport::deferred_reply, std::nullopt);
     }
     return 1;
@@ -577,10 +577,11 @@ constexpr std::array<std::uint8_t, 26> kMulti{
 
 void TestApplicationPreparesAndBroadcastsGo() {
   using Policy = TestPolicy<struct Confirmed>;
+  Policy::Transport::deferred_status = CommandId::ResponseOk;
   Policy::Run({
     {Command::Ping, Status::Ok},
     {Command::Prepare, Status::Preparing, kSingle},
-    {Command::Status, Status::Ready, {}, ReadMode::NonBlocking},
+    {Command::Status, Status::Ready, {}, ReadMode::NonBlocking, ReadMode::OneTick},
     {Command::Go, Status::Ok, kGoKey},
     {Command::Status, Status::Idle},
   });
@@ -592,16 +593,16 @@ void TestUsbTimeoutsDriveRetryWithoutInput() {
   using Policy = TestPolicy<struct MissingAck>;
   Policy::Transport::multi = true;
   Policy::Transport::drop_prepare = true;
-  // No host traffic until after the retry. Only timed reads advance the clock.
+  // After Busy, only timed reads advance the clock until the retry.
   constexpr std::array silent{
-    ReadMode::NonBlocking,  // First receiver, ACK missing.
-    ReadMode::NonBlocking,  // Second receiver, no intervening wait.
     ReadMode::OneTick, ReadMode::OneTick, ReadMode::OneTick,
     ReadMode::OneTick, ReadMode::OneTick,
     ReadMode::NonBlocking
   };
   Policy::Run({
     {Command::Prepare, Status::Preparing, kMulti},
+    // The second ACK alone cannot finish this cue.
+    {Command::Prepare, Status::Busy, kMulti, ReadMode::NonBlocking, ReadMode::NonBlocking},
     {Command::Go, Status::Ok, kGoKey, ReadMode::Blocking, ReadMode::Blocking, silent},
   });
   TEST_ASSERT_TRUE(
@@ -658,7 +659,10 @@ void TestMultiPrepareAndInvalidReplacement() {
   Policy::Run({
     {Command::Prepare, Status::InvalidPayload, truncated},
     {Command::Prepare, Status::Preparing, cue},
-    {Command::Prepare, Status::Busy, cue, ReadMode::NonBlocking, ReadMode::NonBlocking},
+    // The second ACK arrives while reading this replacement. Validate it
+    // instead of returning Busy, and keep the original cue available for GO.
+    {Command::Prepare, Status::InvalidPayload, truncated,
+     ReadMode::NonBlocking, ReadMode::NonBlocking},
     {Command::Status, Status::Ready},
     {Command::Prepare, Status::InvalidPayload, duplicate},
     {Command::Prepare, Status::InvalidPayload, multicast},

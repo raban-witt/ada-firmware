@@ -19,6 +19,7 @@ namespace tests {
 [[nodiscard]] int RunGoTests();
 [[nodiscard]] int RunCueSlotTests();
 [[nodiscard]] int RunPrepareStatsTests();
+[[nodiscard]] int RunReplySenderTests();
 [[nodiscard]] int RunMembershipTests();
 [[nodiscard]] int RunDutyTests();
 [[nodiscard]] int RunProbeTests();

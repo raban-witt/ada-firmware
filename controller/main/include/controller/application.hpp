@@ -93,10 +93,6 @@ class Application {
   }
 
   Status Go(protocol::CueKey key) {
-    if (cue_.state() == CueState::Preparing) {
-      // A reply may have arrived while reading the end of the GO frame.
-      ProcessReplies();
-    }
     const bool ready{cue_.state() == CueState::Ready};
     if (!cue_.TakeGo(key)) {
       return Status::Cue;
@@ -130,6 +126,12 @@ class Application {
 
   Status Execute(serial::Frame frame, Response& reply) {
     const auto command{static_cast<Command>(frame.opcode)};
+    // Replies can arrive while USB reads the final bytes of a command.
+    if (cue_.state() == CueState::Preparing &&
+        (command == Command::Status || command == Command::Prepare ||
+         command == Command::Go)) {
+      ProcessReplies();
+    }
     if (command == Command::TxTrace) {
       static_assert(kReplySize >= 1 + TxTrace::kRecordSize);
       const auto size{tx_trace.Handle(frame.payload, std::span{reply.bytes}.subspan(1))};

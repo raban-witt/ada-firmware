@@ -2,16 +2,14 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <expected>
 #include <limits>
 #include <optional>
 
 #include "cue_slot.hpp"
+#include "reply_sender.hpp"
 #include "timing/time.hpp"
 
 namespace receiver {
-
-enum class ReplyError { Peer, Send, Delivery };
 
 struct DurationStats {
   std::uint32_t count{};
@@ -96,7 +94,7 @@ constexpr void RecordPrepare(
 
 // Includes responses to rejected prepares. Success is the MAC callback.
 constexpr void RecordReply(
-  PrepareStats& stats, std::expected<void, ReplyError> result,
+  PrepareStats& stats, ReplyResult result,
   timing::Duration elapsed
 ) noexcept {
   if (result) {
@@ -105,6 +103,7 @@ constexpr void RecordReply(
     switch (result.error()) {
       case ReplyError::Peer: ++stats.peer_errors; break;
       case ReplyError::Send: ++stats.send_errors; break;
+      case ReplyError::Timeout:
       case ReplyError::Delivery: ++stats.ack_failed; break;
     }
   }

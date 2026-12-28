@@ -4,7 +4,7 @@
 #include <atomic>
 #include <cassert>
 #include <cstdint>
-#include <cstdlib>
+#include <chrono>
 #include <expected>
 #include <optional>
 #include <span>
@@ -26,6 +26,7 @@
 #include "output.hpp"
 #include "protocol.hpp"
 #include "queue.hpp"
+#include "reply_sender.hpp"
 #include "timing/time.hpp"
 
 namespace application {
@@ -34,7 +35,9 @@ namespace {
 constexpr char kTag[]{"Application"};
 
 using receiver::ReplyError;
-using ReplyResult = std::expected<void, ReplyError>;
+using receiver::ReplyResult;
+
+receiver::ReplySender reply_sender;
 
 portMUX_TYPE stats_lock = portMUX_INITIALIZER_UNLOCKED;
 receiver::PrepareStats stats{};
@@ -126,37 +129,22 @@ void HandleSentPacket(
   assert(result == pdPASS);
 }
 
-[[nodiscard]] ReplyResult SendAndWait(
-  espnow::MacAddressView destination,
-  espnow::PayloadView payload
-) noexcept {
-  const auto result{
-    esp_now_send(destination.data(), payload.data(), payload.size())
-  };
-
-  if (result != ESP_OK) {
-    ESP_LOGE(kTag, "Send failed: %s", esp_err_to_name(result));
-    return std::unexpected{ReplyError::Send};
-  }
-
+[[nodiscard]] ReplyResult WaitForCallback(std::chrono::milliseconds timeout) noexcept {
   std::uint32_t status{};
-
-  if (xTaskNotifyWait(0, 0, &status, portMAX_DELAY) != pdTRUE) {
-    std::abort();
+  if (xTaskNotifyWait(0, 0, &status, pdMS_TO_TICKS(timeout.count())) != pdTRUE) {
+    return std::unexpected{ReplyError::Timeout};
   }
-
   if (status != ESP_NOW_SEND_SUCCESS) {
-    ESP_LOGE(kTag, "Response delivery failed");
     return std::unexpected{ReplyError::Delivery};
   }
   return {};
 }
 
-ReplyResult SendResponse(
+ReplyResult SubmitResponse(
   espnow::MacAddressView source,
   protocol::PacketId id,
   protocol::CommandId status
-) {
+) noexcept {
   if (!esp_now_is_peer_exist(source.data())) {
     esp_now_peer_info_t peer{};
     peer.channel = 0;
@@ -174,7 +162,28 @@ ReplyResult SendResponse(
   }
 
   const auto response{protocol::EncodeResponse(id, status)};
-  return SendAndWait(source, response);
+  const auto result{esp_now_send(source.data(), response.data(), response.size())};
+  if (result != ESP_OK) {
+    ESP_LOGE(kTag, "Send failed: %s", esp_err_to_name(result));
+    return std::unexpected{ReplyError::Send};
+  }
+  return {};
+}
+
+ReplyResult SendResponse(
+  espnow::MacAddressView source,
+  protocol::PacketId id,
+  protocol::CommandId status
+) {
+  const auto result{reply_sender.Send(
+    [&] { return SubmitResponse(source, id, status); }, WaitForCallback
+  )};
+  if (result == std::unexpected{ReplyError::Timeout}) {
+    ESP_LOGE(kTag, "Send callback missing. Replies suspended until callback or reset");
+  } else if (result == std::unexpected{ReplyError::Delivery}) {
+    ESP_LOGE(kTag, "Response delivery failed");
+  }
+  return result;
 }
 
 void HandleOutputCommand(

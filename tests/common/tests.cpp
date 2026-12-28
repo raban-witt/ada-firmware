@@ -26,6 +26,7 @@ int RunAll() {
   failures += RunGoTests();
   failures += RunCueSlotTests();
   failures += RunPrepareStatsTests();
+  failures += RunReplySenderTests();
   failures += RunMembershipTests();
   failures += RunDutyTests();
   failures += RunProbeTests();
