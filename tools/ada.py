@@ -15,6 +15,8 @@ import termios
 import time
 import tty
 from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Optional
 
 
 if __package__:
@@ -177,7 +179,16 @@ def manual(fd, command, mac):
     return request(fd, "direct", payload=payload)
 
 
-def measure_prepare(fd, payload):
+@dataclass(frozen=True)
+class PrepareResult:
+    session_id: int
+    cue_id: int
+    state: str
+    latency_us: Optional[int]
+    attempts: int
+
+
+def measure_prepare(fd, payload) -> PrepareResult:
     result = request(fd, "prepare", payload=payload)
     if not result.startswith("OK PREPARING "):
         raise OSError(f"Prepare failed: {result}")
@@ -195,8 +206,9 @@ def measure_prepare(fd, payload):
     fields = status.split()
     if len(fields) != 6 or " ".join(fields[2:4]) != key:
         raise OSError(f"Unexpected status for {key}: {status}")
-    _, state, _, _, latency, attempts = fields
-    return state, None if latency == "-" else int(latency), int(attempts)
+    _, state, session, cue, latency, attempts = fields
+    return PrepareResult(int(session, 16), int(cue, 16), state,
+                         None if latency == "-" else int(latency), int(attempts))
 
 
 def benchmark_prepare(fd, mac, warmup=10, count=500):
@@ -207,7 +219,7 @@ def benchmark_prepare(fd, mac, warmup=10, count=500):
     payload = fade_cue(mac)
     print(f"{warmup} warm-ups, then {count} sequential prepares. No GO.")
     for i in range(warmup):
-        state, _, _ = measure_prepare(fd, payload)
+        state = measure_prepare(fd, payload).state
         if state != "READY":
             raise OSError(f"Warm-up {i + 1}: {state}")
 
@@ -215,11 +227,11 @@ def benchmark_prepare(fd, mac, warmup=10, count=500):
     outcomes = Counter()
     attempts = Counter()
     for _ in range(count):
-        state, latency_us, sends = measure_prepare(fd, payload)
-        outcomes[state] += 1
-        attempts[sends] += 1
-        if state == "READY":
-            samples.append(latency_us / 1000)
+        result = measure_prepare(fd, payload)
+        outcomes[result.state] += 1
+        attempts[result.attempts] += 1
+        if result.state == "READY":
+            samples.append(result.latency_us / 1000)
 
     print(f"READY {len(samples)}/{count} ({len(samples) / count:.1%})  "
           f"UNCONFIRMED {outcomes['UNCONFIRMED']}  FAILED {outcomes['FAILED']}")
