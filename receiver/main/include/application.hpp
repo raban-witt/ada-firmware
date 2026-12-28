@@ -8,6 +8,10 @@ namespace application {
 
 [[nodiscard]] esp_err_t Start();
 
-[[nodiscard]] receiver::PrepareStats GetPrepareStats() noexcept;
+enum class StatsAction { Read, BeginRssiWindow };
+
+[[nodiscard]] receiver::PrepareStats GetPrepareStats(
+  StatsAction action = StatsAction::Read
+) noexcept;
 
 }  // namespace application

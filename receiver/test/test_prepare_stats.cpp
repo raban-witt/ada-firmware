@@ -82,13 +82,57 @@ void TestDuplicateAfterLostAck() {
   TEST_ASSERT_EQUAL_UINT32(2, stats.ack.count);
 }
 
+void TestRssiIncludesRetriesAndMissingMetadata() {
+  receiver::PrepareStats stats{};
+  receiver::RecordReception(stats, std::nullopt);
+  TEST_ASSERT_EQUAL_UINT32(0, stats.rssi.count);
+  receiver::RecordReception(stats, -71);
+  TEST_ASSERT_EQUAL_INT(-71, stats.rssi.max_dbm);
+  receiver::RecordReception(stats, -42);
+  receiver::RecordReception(stats, -71);
+  receiver::RecordReception(stats, -94);
+  TEST_ASSERT_EQUAL_UINT32(5, stats.received);
+  TEST_ASSERT_EQUAL_UINT32(4, stats.rssi.count);
+  TEST_ASSERT_EQUAL_INT(-94, stats.rssi.min_dbm);
+  TEST_ASSERT_EQUAL_INT(-42, stats.rssi.max_dbm);
+  TEST_ASSERT_TRUE(stats.rssi.total_dbm == -278);
+}
+
+void TestNewRssiWindowKeepsCounters() {
+  receiver::PrepareStats stats{};
+  receiver::RecordReception(stats, -27);
+  receiver::RecordPrepare(stats, PrepareResult::Stored, 13us, 2us);
+  receiver::BeginRssiWindow(stats);
+  TEST_ASSERT_EQUAL_UINT32(1, stats.received);
+  TEST_ASSERT_EQUAL_UINT32(1, stats.stored);
+  TEST_ASSERT_TRUE(stats.queue.total_us == 13);
+  TEST_ASSERT_EQUAL_UINT32(0, stats.rssi.count);
+  TEST_ASSERT_TRUE(stats.rssi.total_dbm == 0);
+  receiver::RecordReception(stats, -83);
+  TEST_ASSERT_EQUAL_INT(-83, stats.rssi.min_dbm);
+  TEST_ASSERT_EQUAL_INT(-83, stats.rssi.max_dbm);
+  receiver::BeginRssiWindow(stats);
+  TEST_ASSERT_EQUAL_UINT32(2, stats.rssi.window);
+}
+
+void TestRssiZeroIsASample() {
+  receiver::PrepareStats stats{};
+  receiver::RecordReception(stats, 0);
+  receiver::RecordReception(stats, -128);
+  TEST_ASSERT_EQUAL_UINT32(2, stats.rssi.count);
+  TEST_ASSERT_EQUAL_INT(0, stats.rssi.max_dbm);
+  TEST_ASSERT_TRUE(stats.rssi.total_dbm == -128);
+}
+
 void TestPrepareStatsJson() {
   constexpr receiver::PrepareStats stats{
-    1, 2, 3, 4, 5, 6, 7, 8, 9, {10, 11, 12}, {13, 14, 15}, {16, 5'000'000'000ULL, 18}
+    1, 2, 3, 4, 5, 6, 7, 8, 9, {10, 11, 12}, {13, 14, 15}, {16, 5'000'000'000ULL, 18},
+    {7, 1, -64, -64, -64}
   };
   constexpr std::string_view expected{
     R"({"prepare":{"received":1,"queue_dropped":2,"stored":3,"duplicates":4,)"
     R"("rejected":5,"peer_errors":6,"send_errors":7,"ack_failed":8,"ack_sent":9,)"
+    R"("rssi":{"window":7,"count":1,"total_dbm":-64,"min_dbm":-64,"max_dbm":-64},)"
     R"("queue":{"count":10,"total_us":11,"max_us":12},)"
     R"("processing":{"count":13,"total_us":14,"max_us":15},)"
     R"("ack":{"count":16,"total_us":5000000000,"max_us":18}}})" "\n"
@@ -106,7 +150,8 @@ void TestPrepareStatsJsonCapacity() {
     max, std::numeric_limits<std::uint64_t>::max(), max
   };
   constexpr receiver::PrepareStats stats{
-    max, max, max, max, max, max, max, max, max, duration, duration, duration
+    max, max, max, max, max, max, max, max, max, duration, duration, duration,
+    {max, max, std::numeric_limits<std::int64_t>::min(), -128, -128}
   };
   receiver::PrepareStatsJson buffer{};
   const auto json{receiver::FormatPrepareStats(buffer, stats)};
@@ -123,6 +168,9 @@ int RunPrepareStatsTests() {
   RUN_TEST(TestPrepareOutcomes);
   RUN_TEST(TestResponseFailuresAreDistinct);
   RUN_TEST(TestDuplicateAfterLostAck);
+  RUN_TEST(TestRssiIncludesRetriesAndMissingMetadata);
+  RUN_TEST(TestNewRssiWindowKeepsCounters);
+  RUN_TEST(TestRssiZeroIsASample);
   RUN_TEST(TestPrepareStatsJson);
   RUN_TEST(TestPrepareStatsJsonCapacity);
   return UNITY_END();

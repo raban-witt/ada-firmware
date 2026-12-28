@@ -21,6 +21,7 @@ def snapshot(count=0):
     stats.update(received=count, stored=count, ack_sent=count)
     for name in bench.TIMINGS:
         stats[name] = dict(count=count, total_us=count * 10, max_us=10 if count else 0)
+    stats["rssi"] = dict(window=1, count=0, total_dbm=0, min_dbm=0, max_dbm=0)
     return {"prepare": stats}
 
 
@@ -78,6 +79,43 @@ class AnalysisTests(unittest.TestCase):
             self.assertEqual(bench.read_stats("http://receiver/"), valid)
             get.assert_called_once_with("http://receiver/stats", timeout=10)
 
+    def test_begin_rssi_posts_empty_action(self):
+        data = io.StringIO(json.dumps(snapshot(42)))
+        with patch.object(bench, "urlopen", return_value=data) as post:
+            bench.read_stats("http://receiver/", begin_rssi=True)
+        request = post.call_args.args[0]
+        self.assertEqual(request.full_url, "http://receiver/stats")
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(request.get_header("X-ada-action"), "begin-rssi")
+        self.assertIsNone(request.data)
+
+    def test_invalid_rssi(self):
+        for fields in (dict(total_dbm=-2), dict(count=True), dict(min_dbm=-129),
+                       dict(count=1, total_dbm=-70, min_dbm=-60, max_dbm=-40),
+                       dict(count=1, total_dbm=-35, min_dbm=-55, max_dbm=-35)):
+            data = snapshot(1)
+            data["prepare"]["rssi"].update(fields)
+            with self.subTest(fields=fields), patch.object(
+                    bench, "urlopen", return_value=io.StringIO(json.dumps(data))):
+                with self.assertRaisesRegex(ValueError, "RSSI|counter"):
+                    bench.read_stats("http://receiver")
+
+    def test_reject_stale_baseline(self):
+        data = snapshot(1)
+        data["prepare"]["rssi"].update(count=1, total_dbm=-35, min_dbm=-35, max_dbm=-35)
+        with patch.object(bench, "urlopen", return_value=io.StringIO(json.dumps(data))):
+            with self.assertRaisesRegex(ValueError, "RSSI"):
+                bench.read_stats("http://receiver", begin_rssi=True)
+
+    def test_window_changed_or_oversampled(self):
+        end = snapshot(11)
+        end["prepare"]["rssi"]["window"] = 2
+        with self.assertRaisesRegex(ValueError, "window"):
+            bench.compare_stats(snapshot(10), end, 1)
+        end["prepare"]["rssi"].update(window=1, count=2)
+        with self.assertRaisesRegex(ValueError, "RSSI"):
+            bench.compare_stats(snapshot(10), end, 1)
+
     def test_http_only_retry(self):
         with patch.object(bench, "read_stats", side_effect=[TimeoutError(), snapshot()]), \
                 patch.object(bench.sys.stdin, "isatty", return_value=True), \
@@ -134,10 +172,20 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(rows[1]["cue_id"], "4")
         self.assertIn("Missing before RX counter: 4", self.output.getvalue())
 
+    def test_negative_rssi_and_missing_metadata(self):
+        end = snapshot(3)
+        end["prepare"]["rssi"].update(count=2, total_dbm=-113, min_dbm=-71, max_dbm=-42)
+        self.run_series([result(1), result(2), result(3)], end)
+        self.assertIn("RSSI (dBm), n=2/3: min -71, mean -56.5, max -42", self.output.getvalue())
+        self.assertEqual(self.files()[1]["after"], end)
+        self.assertEqual(self.read.call_args_list,
+                         [call("http://192.168.4.1", begin_rssi=True), call("http://192.168.4.1")])
+
     def test_all_missing(self):
         self.run_series([result(i, 3, "UNCONFIRMED") for i in range(1, 4)], snapshot())
         self.assertIn("Longest UNCONFIRMED streak: 3", self.output.getvalue())
         self.assertIn("READY 0/3", self.output.getvalue())
+        self.assertIn("RSSI (dBm): no samples (0/0)", self.output.getvalue())
 
     def test_success_and_actual_gap(self):
         with patch.object(bench.time, "sleep") as sleep, patch.object(

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <limits>
+#include <optional>
 
 #include "cue_slot.hpp"
 #include "timing/time.hpp"
@@ -16,6 +17,14 @@ struct DurationStats {
   std::uint32_t count{};
   std::uint64_t total_us{};
   std::uint32_t max_us{};
+};
+
+struct RssiStats {
+  std::uint32_t window{};
+  std::uint32_t count{};
+  std::int64_t total_dbm{};
+  std::int8_t min_dbm{};
+  std::int8_t max_dbm{};
 };
 
 struct PrepareStats {
@@ -31,7 +40,32 @@ struct PrepareStats {
   DurationStats queue{};
   DurationStats processing{};
   DurationStats ack{};
+  RssiStats rssi{};
 };
+
+// Only RSSI extrema need a fresh window. Keep all other counters cumulative.
+constexpr void BeginRssiWindow(PrepareStats& stats) noexcept {
+  stats.rssi = {.window = stats.rssi.window + 1U};
+}
+
+// Count each addressed reception, including retries and queue drops.
+constexpr void RecordReception(
+  PrepareStats& stats, std::optional<std::int8_t> dbm
+) noexcept {
+  ++stats.received;
+  if (!dbm) {
+    return;
+  }
+  auto& rssi{stats.rssi};
+  if (rssi.count == 0 || *dbm < rssi.min_dbm) {
+    rssi.min_dbm = *dbm;
+  }
+  if (rssi.count == 0 || *dbm > rssi.max_dbm) {
+    rssi.max_dbm = *dbm;
+  }
+  rssi.total_dbm += *dbm;
+  ++rssi.count;
+}
 
 constexpr void Record(DurationStats& stats, timing::Duration elapsed) noexcept {
   if (elapsed < timing::Duration::zero()) {

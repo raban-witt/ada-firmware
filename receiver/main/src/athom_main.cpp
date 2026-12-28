@@ -84,17 +84,6 @@ esp_err_t Info(httpd_req_t* request) {
   }
 }
 
-esp_err_t Stats(httpd_req_t* request) {
-  receiver::PrepareStatsJson buffer{};
-  const auto json{receiver::FormatPrepareStats(buffer, application::GetPrepareStats())};
-  if (json.empty()) {
-    return httpd_resp_send_500(request);
-  }
-  httpd_resp_set_type(request, "application/json");
-  httpd_resp_set_hdr(request, "Cache-Control", "no-store");
-  return httpd_resp_send(request, json.data(), json.size());
-}
-
 esp_err_t Reject(httpd_req_t* request) {
   httpd_resp_set_status(request, "409 Conflict");
   httpd_resp_set_hdr(request, "Connection", "close");
@@ -112,6 +101,26 @@ using Action = std::array<char, 32>;
     return {};
   }
   return action;
+}
+
+esp_err_t Stats(httpd_req_t* request) {
+  auto action{application::StatsAction::Read};
+  if (request->method == HTTP_POST) {
+    const auto header{ReadAction(request)};
+    if (request->content_len != 0 || std::string_view{header.data()} != "begin-rssi") {
+      return Reject(request);
+    }
+    action = application::StatsAction::BeginRssiWindow;
+  }
+  receiver::PrepareStatsJson buffer{};
+  const auto snapshot{application::GetPrepareStats(action)};
+  const auto json{receiver::FormatPrepareStats(buffer, snapshot)};
+  if (json.empty()) {
+    return httpd_resp_send_500(request);
+  }
+  httpd_resp_set_type(request, "application/json");
+  httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+  return httpd_resp_send(request, json.data(), json.size());
 }
 
 esp_err_t StartReceiver(httpd_req_t* request) {
@@ -154,6 +163,12 @@ esp_err_t Return(httpd_req_t* request) {
       .uri = "/info",
       .method = HTTP_GET,
       .handler = Info,
+      .user_ctx = nullptr,
+    },
+    httpd_uri_t{
+      .uri = "/stats",
+      .method = HTTP_POST,
+      .handler = Stats,
       .user_ctx = nullptr,
     },
     httpd_uri_t{

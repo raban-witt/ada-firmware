@@ -95,8 +95,12 @@ void HandleReceivedPacket(
   }
 
   if (prepare) {
+    std::optional<std::int8_t> dbm;
+    if (info->rx_ctrl) {
+      dbm = static_cast<std::int8_t>(info->rx_ctrl->rssi);
+    }
     portENTER_CRITICAL(&stats_lock);
-    ++stats.received;
+    receiver::RecordReception(stats, dbm);
     portEXIT_CRITICAL(&stats_lock);
   }
   if (!rx_queue.Send(reception, 0)) {
@@ -365,8 +369,11 @@ void ApplicationTask(void*) {
 
 }  // namespace
 
-receiver::PrepareStats GetPrepareStats() noexcept {
+receiver::PrepareStats GetPrepareStats(StatsAction action) noexcept {
   portENTER_CRITICAL(&stats_lock);
+  if (action == StatsAction::BeginRssiWindow) {
+    receiver::BeginRssiWindow(stats);
+  }
   const auto snapshot{stats};
   portEXIT_CRITICAL(&stats_lock);
   return snapshot;

@@ -10,7 +10,7 @@ from collections import Counter
 from dataclasses import dataclass
 from http.client import HTTPException
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 if __package__:
     from . import ada
@@ -30,18 +30,33 @@ class Sample:
     elapsed_us: int
 
 
-def read_stats(base):
-    with urlopen(base.rstrip("/") + "/stats", timeout=10) as response:
+def read_stats(base, *, begin_rssi=False):
+    url = base.rstrip("/") + "/stats"
+    request = url
+    if begin_rssi:
+        request = Request(url, method="POST", headers={"X-ADA-Action": "begin-rssi"})
+    with urlopen(request, timeout=10) as response:
         snapshot = json.load(response, object_pairs_hook=ada.unique_fields)
     try:
         stats = snapshot["prepare"]
         values = [stats[key] for key in COUNTERS]
+        rssi = stats["rssi"]
+        count = rssi["count"]
+        values.extend((rssi["window"], count))
+        total, low, high = rssi["total_dbm"], rssi["min_dbm"], rssi["max_dbm"]
         for name in TIMINGS:
             values.extend(stats[name][key] for key in ("count", "total_us", "max_us"))
     except (KeyError, TypeError) as error:
         raise ValueError("Unexpected /stats schema") from error
     if any(type(value) is not int or value < 0 for value in values):
         raise ValueError("Invalid /stats counter")
+    if (any(type(v) is not int for v in (total, low, high))
+            or not -128 <= low <= high <= 127
+            or not low * count <= total <= high * count
+            or (count == 1 and low != high)
+            or (not count and (low or high))
+            or (begin_rssi and count)):
+        raise ValueError("Invalid RSSI window")
     return snapshot
 
 
@@ -65,6 +80,12 @@ def compare_stats(before, after, attempts):
                 or (not count and total)):
             raise ValueError(f"Inconsistent {name} timing counters")
         delta[name] = dict(count=count, total_us=total, max_since_boot_us=b["max_us"])
+    rssi = end["rssi"]
+    if start["rssi"]["count"] or start["rssi"]["window"] != rssi["window"]:
+        raise ValueError("RSSI window changed during benchmark")
+    if rssi["count"] > delta["received"]:
+        raise ValueError("More RSSI samples than received packets")
+    delta["rssi"] = rssi
     return delta
 
 
@@ -117,6 +138,13 @@ def report(samples):
 def report_receiver(delta, attempts):
     print("Controller attempts:", attempts, " Received:", ratio(delta["received"], attempts),
           " Missing before RX counter:", attempts - delta["received"])
+    rssi = delta["rssi"]
+    count = rssi["count"]
+    if count:
+        print(f"  RSSI (dBm), n={count}/{delta['received']}: min {rssi['min_dbm']}, "
+              f"mean {rssi['total_dbm']/count:.1f}, max {rssi['max_dbm']}")
+    else:
+        print(f"  RSSI (dBm): no samples (0/{delta['received']})")
     for key in COUNTERS[1:]:
         print(f"  {key}: {delta[key]}")
     for name in TIMINGS:
@@ -210,7 +238,7 @@ def main(argv=None):
         pong = ada.request(fd, "ping")
         if pong != "OK PONG " + args.mac:
             raise RuntimeError(f"Unexpected discovery: {pong}")
-        meta["before"] = read_stats(args.base)
+        meta["before"] = read_stats(args.base, begin_rssi=True)
         print(csv_path, json_path, flush=True)
         with csv_path.open("x", newline="") as file, json_path.open("x") as info:
             json.dump(meta, info, indent=2)
