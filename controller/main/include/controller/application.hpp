@@ -27,13 +27,9 @@ class Application {
   void Run() {
     std::array<std::uint8_t, 64> bytes{};
     while (true) {
-      // USB wakes us immediately. Only poll while preparing a cue.
-      const bool pending{cue_.state() == CueState::Preparing};
-      if (pending) {
-        PollCue();
-      }
-      const auto count{Serial::Read(bytes, pending)};
-      if (count < 0 || (!pending && count == 0)) {
+      const auto mode{PollCue()};
+      const auto count{Serial::Read(bytes, mode)};
+      if (count < 0 || (mode == ReadMode::Blocking && count == 0)) {
         return;
       }
       for (int i{}; i < count; ++i) {
@@ -47,6 +43,7 @@ class Application {
  private:
   using Radio = typename Policy::Radio;
   using Serial = typename Policy::Serial;
+  using ReadMode = serial::ReadMode;
   using Command = serial::Command;
   using Status = serial::Status;
 
@@ -219,11 +216,15 @@ class Application {
     }
   }
 
-  void PollCue() {
-    // Process queued ACKs by reception time before expiring the attempt.
+  [[nodiscard]] ReadMode PollCue() {
+    if (cue_.state() != CueState::Preparing) {
+      return ReadMode::Blocking;
+    }
+    // Drain queued ACKs before checking deadlines. Either step can finish the cue.
     ProcessReplies();
     if (!cue_.TryStartAttempt(Policy::Now())) {
-      return;
+      return cue_.state() == CueState::Preparing ? ReadMode::OneTick
+                                                 : ReadMode::Blocking;
     }
 
     const auto result{Radio::Send(cue_.target(), cue_.prepare())};
@@ -231,7 +232,11 @@ class Application {
       cue_.Sent(*result, Policy::Now());
     } else if (result.error() == SendError::Fault) {
       cue_.Fail();
+      return ReadMode::Blocking;
     }
+    // Give USB a turn after every attempt. The next poll decides whether
+    // another receiver is due or only ACKs and deadlines remain.
+    return ReadMode::NonBlocking;
   }
 
   // Validate a replacement without touching the active cue or the task stack.

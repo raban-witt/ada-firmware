@@ -17,6 +17,9 @@ inline constexpr std::size_t kHeaderLength{5};
 inline constexpr std::size_t kOverhead{kHeaderLength + sizeof(std::uint32_t)};
 inline constexpr std::uint8_t kResponseBit{0x80};
 
+// Local USB read policy. These values never appear on the wire.
+enum class ReadMode { Blocking, NonBlocking, OneTick };
+
 enum class Command : std::uint8_t {
   Echo = 1,
   Ping = 2,

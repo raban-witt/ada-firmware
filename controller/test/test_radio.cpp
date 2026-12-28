@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <expected>
 #include <optional>
 #include <initializer_list>
@@ -191,7 +192,7 @@ struct FakeTransport {
         source = command->target;
         auto expected{kPrepare};
         if (multi) {
-          if (sends > 2 || source != (sends == 1 ? kPeer : kOther)) {
+          if (sends > 3 || source != (sends == 2 ? kOther : kPeer)) {
             return std::unexpected{SendError::Fault};
           }
           expected.update = {};
@@ -458,12 +459,16 @@ void TestSecondGoFaultOverridesSuccess() {
 
 namespace usb = controller::serial;
 using usb::Command;
+using usb::ReadMode;
 using usb::Status;
 
 struct Exchange {
   Command command;
   Status expected;
   usb::Bytes payload{};
+  ReadMode body{ReadMode::Blocking};
+  ReadMode delimiter{ReadMode::Blocking};
+  std::span<const ReadMode> empty_reads{};
 };
 
 template <typename Scenario>
@@ -475,22 +480,33 @@ struct TestPolicy {
   inline static std::span<const Exchange> script;
   inline static std::uint32_t id{};
   inline static bool waiting{};
+  inline static std::size_t empty_reads{};
 
   static timing::LocalTime Now() { return Transport::now; }
 
-  static int Read(std::span<std::uint8_t> bytes, bool) {
+  static int Read(std::span<std::uint8_t> bytes, ReadMode mode) {
     if (script.empty()) {
       return -1;
     }
+    const auto& step{script.front()};
+    if (empty_reads < step.empty_reads.size()) {
+      TEST_ASSERT_TRUE(mode == step.empty_reads[empty_reads]);
+      ++empty_reads;
+      if (mode == ReadMode::OneTick) {
+        Transport::now += std::chrono::milliseconds{10};
+      }
+      return 0;
+    }
     if (!waiting) {
+      TEST_ASSERT_TRUE(mode == step.body);
       waiting = true;
-      const auto& step{script.front()};
       const auto size{usb::Encode(bytes, {
         std::to_underlying(step.command), ++id, step.payload
       })};
       // Split before the delimiter to exercise polling during a frame.
       return static_cast<int>(size) - 1;
     }
+    TEST_ASSERT_TRUE(mode == step.delimiter);
     bytes[0] = 0;
     // Deliver the reply during the final read of GO.
     if (Transport::deferred_reply && script.front().command == Command::Go) {
@@ -536,6 +552,7 @@ struct TestPolicy {
       TEST_ASSERT_TRUE(data.empty());
     }
     waiting = false;
+    empty_reads = 0;
     script = script.subspan(1);
   }
 
@@ -552,17 +569,45 @@ constexpr std::array<std::uint8_t, 11> kSingle{1, 2, 2, 3, 4, 5, 6, 1, 0, 42, 0}
 constexpr std::array<std::uint8_t, 11> kDirect{2, 2, 3, 4, 5, 7, 0, 1, 0, 7, 0};
 constexpr std::array<std::uint8_t, 8> kGoKey{17, 0, 0, 0, 1, 0, 0, 0};
 
+constexpr std::array<std::uint8_t, 26> kMulti{
+  2,
+  2, 2, 3, 4, 5, 6, 1, 0, 42, 0,
+  2, 2, 3, 4, 5, 7, 0x20, 0, 7, 0, 0xF4, 1, 0, 0, 0
+};
+
 void TestApplicationPreparesAndBroadcastsGo() {
   using Policy = TestPolicy<struct Confirmed>;
   Policy::Run({
     {Command::Ping, Status::Ok},
     {Command::Prepare, Status::Preparing, kSingle},
-    {Command::Status, Status::Ready},
+    {Command::Status, Status::Ready, {}, ReadMode::NonBlocking},
     {Command::Go, Status::Ok, kGoKey},
     {Command::Status, Status::Idle},
   });
   TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::broadcasts);
   TEST_ASSERT_EQUAL_UINT32(4, Policy::Transport::sends);
+}
+
+void TestUsbTimeoutsDriveRetryWithoutInput() {
+  using Policy = TestPolicy<struct MissingAck>;
+  Policy::Transport::multi = true;
+  Policy::Transport::drop_prepare = true;
+  // No host traffic until after the retry. Only timed reads advance the clock.
+  constexpr std::array silent{
+    ReadMode::NonBlocking,  // First receiver, ACK missing.
+    ReadMode::NonBlocking,  // Second receiver, no intervening wait.
+    ReadMode::OneTick, ReadMode::OneTick, ReadMode::OneTick,
+    ReadMode::OneTick, ReadMode::OneTick,
+    ReadMode::NonBlocking
+  };
+  Policy::Run({
+    {Command::Prepare, Status::Preparing, kMulti},
+    {Command::Go, Status::Ok, kGoKey, ReadMode::Blocking, ReadMode::Blocking, silent},
+  });
+  TEST_ASSERT_TRUE(
+    Policy::Now() == timing::LocalTime{} + controller::Preparation::kAckTimeout
+  );
+  TEST_ASSERT_EQUAL_UINT32(5, Policy::Transport::sends);
 }
 
 void TestQueuedConflictBlocksGo() {
@@ -571,7 +616,7 @@ void TestQueuedConflictBlocksGo() {
   Policy::Run({
     {Command::Ping, Status::Ok},
     {Command::Prepare, Status::Preparing, kSingle},
-    {Command::Go, Status::Cue, kGoKey},
+    {Command::Go, Status::Cue, kGoKey, ReadMode::NonBlocking, ReadMode::OneTick},
     {Command::Status, Status::Failed},
   });
   TEST_ASSERT_EQUAL_UINT32(0, Policy::Transport::broadcasts);
@@ -583,7 +628,7 @@ void TestQueuedAckConfirmsGo() {
   Policy::Run({
     {Command::Ping, Status::Ok},
     {Command::Prepare, Status::Preparing, kSingle},
-    {Command::Go, Status::Ok, kGoKey},
+    {Command::Go, Status::Ok, kGoKey, ReadMode::NonBlocking, ReadMode::OneTick},
   });
   TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::broadcasts);
 }
@@ -594,7 +639,7 @@ void TestRadioFaultConsumesGo() {
   Policy::Run({
     {Command::Ping, Status::Ok},
     {Command::Prepare, Status::Preparing, kSingle},
-    {Command::Go, Status::RadioFault, kGoKey},
+    {Command::Go, Status::RadioFault, kGoKey, ReadMode::NonBlocking},
     {Command::Go, Status::Cue, kGoKey},
     {Command::Status, Status::Idle},
   });
@@ -604,11 +649,7 @@ void TestRadioFaultConsumesGo() {
 void TestMultiPrepareAndInvalidReplacement() {
   using Policy = TestPolicy<struct Multi>;
   Policy::Transport::multi = true;
-  constexpr std::array<std::uint8_t, 26> cue{
-    2,
-    2, 2, 3, 4, 5, 6, 1, 0, 42, 0,
-    2, 2, 3, 4, 5, 7, 0x20, 0, 7, 0, 0xF4, 1, 0, 0, 0
-  };
+  constexpr auto& cue{kMulti};
   auto duplicate{cue};
   duplicate[16] = 6;
   auto multicast{cue};
@@ -617,7 +658,7 @@ void TestMultiPrepareAndInvalidReplacement() {
   Policy::Run({
     {Command::Prepare, Status::InvalidPayload, truncated},
     {Command::Prepare, Status::Preparing, cue},
-    {Command::Prepare, Status::Busy, cue},
+    {Command::Prepare, Status::Busy, cue, ReadMode::NonBlocking, ReadMode::NonBlocking},
     {Command::Status, Status::Ready},
     {Command::Prepare, Status::InvalidPayload, duplicate},
     {Command::Prepare, Status::InvalidPayload, multicast},
@@ -636,7 +677,7 @@ void TestDirectDuringPrepareKeepsAckAndKey() {
   Policy::Transport::deferred_status = CommandId::ResponseOk;
   Policy::Run({
     {Command::Prepare, Status::Preparing, kSingle},
-    {Command::Direct, Status::Ok, kDirect},
+    {Command::Direct, Status::Ok, kDirect, ReadMode::NonBlocking, ReadMode::OneTick},
     {Command::Status, Status::Ready},
     {Command::Direct, Status::Ok, kDirect},
     {Command::Go, Status::Ok, kGoKey},
@@ -652,7 +693,7 @@ void TestFailedDirectDoesNotRetryOrCancelCue() {
   Policy::Transport::direct_error = SendError::Retryable;
   Policy::Run({
     {Command::Prepare, Status::Preparing, kSingle},
-    {Command::Direct, Status::Send, kDirect},
+    {Command::Direct, Status::Send, kDirect, ReadMode::NonBlocking, ReadMode::OneTick},
     {Command::Status, Status::Ready},
     {Command::Go, Status::Ok, kGoKey},
   });
@@ -758,6 +799,7 @@ int RunControllerRadioTests() {
   RUN_TEST(TestGoSurvivesSecondSendFailure);
   RUN_TEST(TestSecondGoFaultOverridesSuccess);
   RUN_TEST(TestApplicationPreparesAndBroadcastsGo);
+  RUN_TEST(TestUsbTimeoutsDriveRetryWithoutInput);
   RUN_TEST(TestQueuedConflictBlocksGo);
   RUN_TEST(TestQueuedAckConfirmsGo);
   RUN_TEST(TestRadioFaultConsumesGo);

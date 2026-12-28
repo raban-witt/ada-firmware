@@ -178,10 +178,14 @@ esp_err_t UsbSerial::Init() noexcept {
   return usb_serial_jtag_driver_install(&config);
 }
 
-int UsbSerial::Read(std::span<std::uint8_t> bytes, bool pending) {
-  return usb_serial_jtag_read_bytes(
-    bytes.data(), bytes.size(), pending ? 1 : portMAX_DELAY
-  );
+int UsbSerial::Read(std::span<std::uint8_t> bytes, serial::ReadMode mode) {
+  TickType_t wait{};
+  switch (mode) {
+    case serial::ReadMode::Blocking: wait = portMAX_DELAY; break;
+    case serial::ReadMode::NonBlocking: wait = 0; break;
+    case serial::ReadMode::OneTick: wait = 1; break;
+  }
+  return usb_serial_jtag_read_bytes(bytes.data(), bytes.size(), wait);
 }
 
 void UsbSerial::Write(std::span<const std::uint8_t> reply) {

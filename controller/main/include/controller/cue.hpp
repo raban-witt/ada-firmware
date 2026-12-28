@@ -35,13 +35,7 @@ class Cue {
  public:
   explicit constexpr Cue(protocol::SessionId session) : key_{session, 0} {}
 
-  [[nodiscard]] CueState state() const noexcept {
-    if (preparation_.state() == PreparationState::Ready &&
-        progress_.unconfirmed != 0) {
-      return CueState::Unconfirmed;
-    }
-    return preparation_.state();
-  }
+  [[nodiscard]] CueState state() const noexcept { return state_; }
 
   [[nodiscard]] protocol::CueKey key() const noexcept { return key_; }
 
@@ -62,7 +56,7 @@ class Cue {
   }
 
   [[nodiscard]] const espnow::MacAddress& target() const noexcept {
-    return preparation_.target();
+    return entries_[current_].preparation.target();
   }
 
   [[nodiscard]] protocol::Prepare prepare() const noexcept {
@@ -95,56 +89,83 @@ class Cue {
       }
     }
 
-    std::ranges::copy(entries, entries_.begin());
+    for (std::size_t i{}; i < entries.size(); ++i) {
+      entries_[i] = {Preparation{entries[i].address}, entries[i].update};
+    }
     ++key_.cue_id;
     progress_ = {.total = entries.size()};
     attempts_ = 0;
-    StartEntry(0);
+    current_ = 0;
+    next_ = 0;
+    latency_ = {};
+    state_ = CueState::Preparing;
     return true;
   }
 
+  // Visit every target once before retrying. Later passes skip pending ACKs.
+  // Reserve at most one transmission per poll so USB can interrupt the cue.
   [[nodiscard]] bool TryStartAttempt(timing::LocalTime now) noexcept {
-    if (state() != CueState::Preparing) {
+    if (state_ != CueState::Preparing) {
       return false;
     }
-    if (!preparation_.TryStartAttempt(now)) {
-      if (preparation_.state() != PreparationState::Unconfirmed) {
-        return false;
+    for (std::size_t n{}; n < progress_.total; ++n) {
+      const auto index{next_};
+      if (++next_ == progress_.total) {
+        next_ = 0;
       }
-      ++progress_.unconfirmed;
-      // Use this poll to start the next receiver after exhausting retries.
-      if (!Advance() || !preparation_.TryStartAttempt(now)) {
-        return false;
+      auto& preparation{entries_[index].preparation};
+      if (preparation.state() != PreparationState::Preparing) {
+        continue;
+      }
+      if (preparation.TryStartAttempt(now)) {
+        current_ = index;
+        if (attempts_ == 0) {
+          first_attempt_ = now;
+        }
+        ++attempts_;
+        return true;
+      }
+      if (preparation.state() == PreparationState::Unconfirmed) {
+        ++progress_.unconfirmed;
       }
     }
-    if (attempts_ == 0) {
-      first_attempt_ = now;
-    }
-    ++attempts_;
-    return true;
+    FinishIfComplete();
+    return false;
   }
 
   void Sent(protocol::PacketId id, timing::LocalTime now) noexcept {
-    preparation_.Sent(id, now);
+    entries_[current_].preparation.Sent(id, now);
   }
 
   void HandleReply(const Reply& reply) noexcept {
-    if (state() != CueState::Preparing) {
+    if (state_ != CueState::Preparing) {
       return;
     }
-    preparation_.HandleReply(reply);
-    if (preparation_.state() == PreparationState::Ready) {
-      ++progress_.ready;
-      if (!Advance()) {
-        latency_ = reply.received_at - first_attempt_;
+    for (std::size_t i{}; i < progress_.total; ++i) {
+      auto& preparation{entries_[i].preparation};
+      if (preparation.target() != reply.source) {
+        continue;
       }
+      // Begin rejects duplicate MACs. Count a terminal transition only once.
+      if (preparation.state() != PreparationState::Preparing) {
+        return;
+      }
+      preparation.HandleReply(reply);
+      if (preparation.state() == PreparationState::Ready) {
+        ++progress_.ready;
+        latency_ = std::max(latency_, reply.received_at - first_attempt_);
+        FinishIfComplete();
+      } else if (preparation.state() == PreparationState::Failed) {
+        Fail();
+      }
+      return;
     }
   }
 
-  void Fail() noexcept { preparation_.Fail(); }
+  void Fail() noexcept { state_ = CueState::Failed; }
 
   void Cancel() noexcept {
-    preparation_ = {};
+    state_ = CueState::Idle;
     progress_ = {};
     attempts_ = 0;
   }
@@ -160,23 +181,22 @@ class Cue {
   }
 
  private:
-  void StartEntry(std::size_t index) noexcept {
-    current_ = index;
-    preparation_ = Preparation{entries_[index].address};
-  }
+  struct Entry {
+    Preparation preparation;
+    light::Update update;
+  };
 
-  bool Advance() noexcept {
-    if (current_ + 1 == progress_.total) {
-      return false;
+  void FinishIfComplete() noexcept {
+    if (progress_.ready + progress_.unconfirmed == progress_.total) {
+      state_ = progress_.unconfirmed ? CueState::Unconfirmed : CueState::Ready;
     }
-    StartEntry(current_ + 1);
-    return true;
   }
 
   protocol::CueKey key_;
-  std::array<CueEntry, kMaxCueEntries> entries_{};
+  std::array<Entry, kMaxCueEntries> entries_{};
   std::size_t current_{};
-  Preparation preparation_;
+  std::size_t next_{};
+  CueState state_{CueState::Idle};
   CueProgress progress_;
   unsigned attempts_{};
   timing::LocalTime first_attempt_{};

@@ -7,6 +7,7 @@
 #include <esp_err.h>
 
 #include "controller/radio.hpp"
+#include "controller/serial.hpp"
 #include "espnow/types.hpp"
 #include "timing/time.hpp"
 
@@ -33,7 +34,9 @@ class UsbSerial {
   UsbSerial() = delete;
 
   [[nodiscard]] static esp_err_t Init() noexcept;
-  [[nodiscard]] static int Read(std::span<std::uint8_t> bytes, bool pending);
+  [[nodiscard]] static int Read(
+    std::span<std::uint8_t> bytes, serial::ReadMode mode
+  );
   static void Write(std::span<const std::uint8_t> reply);
 };
 
