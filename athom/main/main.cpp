@@ -224,7 +224,7 @@ esp_err_t Test(httpd_req_t* request) {
 
 extern "C" void app_main() {
   can_return = PrepareReturn();
-  if (maintenance::StartAccessPoint(kPassword) != ESP_OK) {
+  if (maintenance::StartAccessPoint(kPassword, espnow::kChannel) != ESP_OK) {
     if (can_return) {
       esp_restart();
     }

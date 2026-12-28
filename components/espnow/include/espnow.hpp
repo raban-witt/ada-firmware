@@ -11,6 +11,10 @@
 
 namespace espnow {
 
+// All ESP-NOW stations and co-located access points must agree.
+inline constexpr std::uint8_t kChannel{11};
+static_assert(kChannel >= 1 && kChannel <= 11);
+
 static_assert(kMacAddressLength == ESP_NOW_ETH_ALEN);
 
 struct ReceivedPacket {

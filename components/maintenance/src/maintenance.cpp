@@ -28,12 +28,11 @@
 namespace maintenance {
 namespace {
 constexpr char kTag[]{"Maintenance"};
-constexpr std::uint8_t kChannel{1};
 constexpr std::uint8_t kMaxConnections{1};
 
 }  // namespace
 
-esp_err_t StartAccessPoint(std::string_view password) {
+esp_err_t StartAccessPoint(std::string_view password, std::uint8_t channel) {
   if (password.size() < 8 || password.size() > 63 ||
       password.find('\0') != std::string_view::npos) {
     return ESP_ERR_INVALID_ARG;
@@ -64,7 +63,7 @@ esp_err_t StartAccessPoint(std::string_view password) {
   }
 
   ap.ssid_len = static_cast<std::uint8_t>(length);
-  ap.channel = kChannel;
+  ap.channel = channel;
   ap.authmode = WIFI_AUTH_WPA2_PSK;
   ap.max_connection = kMaxConnections;
 

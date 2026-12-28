@@ -389,7 +389,7 @@ esp_err_t Start() {
   membership = *result;
 
 #if defined(ADA_RECEIVER_ATHOM)
-  // The maintenance AP already owns the event loop and channel 1.
+  // The maintenance AP already owns the event loop and sets the ESP-NOW channel.
   // Replies use unicast peers added on demand by SendResponse().
   ESP_RETURN_ON_ERROR(esp_now_init(), kTag, "ESP-NOW init failed");
 #else

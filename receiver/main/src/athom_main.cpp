@@ -12,6 +12,7 @@
 
 #include "application.hpp"
 #include "athom/session.hpp"
+#include "espnow.hpp"
 #include "maintenance/http.hpp"
 #include "output.hpp"
 #include "password.local.hpp"
@@ -207,7 +208,8 @@ extern "C" void app_main() {
     phase = Phase::Ready;
   }
 
-  if (maintenance::StartAccessPoint(kPassword) != ESP_OK || !StartServer()) {
+  if (maintenance::StartAccessPoint(kPassword, espnow::kChannel) != ESP_OK ||
+      !StartServer()) {
     if (can_return) {
       esp_restart();
     }

@@ -30,7 +30,7 @@ esp_err_t InitWifi() noexcept {
     esp_wifi_set_mode(WIFI_MODE_STA), kTag, "Wi-Fi mode setup failed"
   );
   ESP_RETURN_ON_ERROR(esp_wifi_start(), kTag, "Wi-Fi start failed");
-  return esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
+  return esp_wifi_set_channel(kChannel, WIFI_SECOND_CHAN_NONE);
 }
 
 esp_err_t InitEspNow() noexcept {
