@@ -113,10 +113,10 @@ struct FakeTransport {
   inline static bool overflow{};
   inline static std::optional<Reply> reply;
   inline static std::optional<SendError> next_error;
-  inline static std::optional<SendError> second_go_error;
+  inline static std::array<std::optional<SendError>, 3> go_errors{};
   inline static std::optional<CommandId> deferred_status;
   inline static std::optional<Reply> deferred_reply;
-  inline static std::array<protocol::PacketId, 2> go_ids{};
+  inline static std::array<protocol::PacketId, 3> go_ids{};
   inline static unsigned broadcasts{};
 
   static esp_err_t Init() {
@@ -228,10 +228,11 @@ struct FakeTransport {
             broadcasts == go_ids.size()) {
           return std::unexpected{SendError::Fault};
         }
-        go_ids[broadcasts++] = header->packet_id;
-        if (broadcasts == 2) {
-          next_error = second_go_error;
+        go_ids[broadcasts] = header->packet_id;
+        if (go_errors[broadcasts]) {
+          next_error = go_errors[broadcasts];
         }
+        ++broadcasts;
         break;
       }
       default:
@@ -318,7 +319,7 @@ void TestPrepareNeedsNoUnicastPeer() {
   TEST_ASSERT_EQUAL_UINT32(0, Transport::adds);
   TEST_ASSERT_EQUAL_UINT32(0, Transport::removals);
   TEST_ASSERT_TRUE(Link::BroadcastGo(kKey).has_value());
-  TEST_ASSERT_EQUAL_UINT32(2, Transport::broadcasts);
+  TEST_ASSERT_EQUAL_UINT32(3, Transport::broadcasts);
 }
 
 void TestPrepareChangesAckSourceWithoutSwitchingPeers() {
@@ -420,8 +421,10 @@ void TestGoSurvivesFirstSendFailure() {
   TEST_ASSERT_TRUE(Link::Discover(Target::Single).has_value());
   Transport::next_error = SendError::Retryable;
   TEST_ASSERT_TRUE(Link::BroadcastGo(kKey).has_value());
-  TEST_ASSERT_EQUAL_UINT32(2, Transport::broadcasts);
+  TEST_ASSERT_EQUAL_UINT32(3, Transport::broadcasts);
   TEST_ASSERT_TRUE(Transport::go_ids[0] != Transport::go_ids[1]);
+  TEST_ASSERT_TRUE(Transport::go_ids[0] != Transport::go_ids[2]);
+  TEST_ASSERT_TRUE(Transport::go_ids[1] != Transport::go_ids[2]);
 }
 
 void TestRadioFaultStopsFurtherSends() {
@@ -441,9 +444,9 @@ void TestGoSurvivesSecondSendFailure() {
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
   TEST_ASSERT_TRUE(Link::Discover(Target::Single).has_value());
-  Transport::second_go_error = SendError::Retryable;
+  Transport::go_errors[1] = SendError::Retryable;
   TEST_ASSERT_TRUE(Link::BroadcastGo(kKey).has_value());
-  TEST_ASSERT_EQUAL_UINT32(2, Transport::broadcasts);
+  TEST_ASSERT_EQUAL_UINT32(3, Transport::broadcasts);
 }
 
 void TestSecondGoFaultOverridesSuccess() {
@@ -451,10 +454,46 @@ void TestSecondGoFaultOverridesSuccess() {
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
   TEST_ASSERT_TRUE(Link::Discover(Target::Single).has_value());
-  Transport::second_go_error = SendError::Fault;
+  Transport::go_errors[1] = SendError::Fault;
   const auto result{Link::BroadcastGo(kKey)};
   TEST_ASSERT_TRUE(!result && result.error() == SendError::Fault);
   TEST_ASSERT_EQUAL_UINT32(2, Transport::broadcasts);
+}
+
+void TestGoOnlyThirdSendSucceeds() {
+  using Transport = FakeTransport<struct ThirdOnly>;
+  using Link = Radio<Transport>;
+  TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
+  Transport::go_errors = {SendError::Retryable, SendError::Retryable, std::nullopt};
+  TEST_ASSERT_TRUE(Link::BroadcastGo(kKey).has_value());
+  TEST_ASSERT_EQUAL_UINT32(3, Transport::broadcasts);
+}
+
+void TestGoOnlyFirstSendSucceeds() {
+  using Transport = FakeTransport<struct FirstOnly>;
+  using Link = Radio<Transport>;
+  TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
+  Transport::go_errors = {std::nullopt, SendError::Retryable, SendError::Retryable};
+  TEST_ASSERT_TRUE(Link::BroadcastGo(kKey).has_value());
+  TEST_ASSERT_EQUAL_UINT32(3, Transport::broadcasts);
+}
+
+void TestAllGoSendsFail() {
+  using Transport = FakeTransport<struct AllRetryable>;
+  using Link = Radio<Transport>;
+  TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
+  Transport::go_errors.fill(SendError::Retryable);
+  TEST_ASSERT_TRUE(Link::BroadcastGo(kKey) == std::unexpected{SendError::Retryable});
+  TEST_ASSERT_EQUAL_UINT32(3, Transport::broadcasts);
+}
+
+void TestThirdGoFaultOverridesSuccess() {
+  using Transport = FakeTransport<struct ThirdFault>;
+  using Link = Radio<Transport>;
+  TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
+  Transport::go_errors[2] = SendError::Fault;
+  TEST_ASSERT_TRUE(Link::BroadcastGo(kKey) == std::unexpected{SendError::Fault});
+  TEST_ASSERT_EQUAL_UINT32(3, Transport::broadcasts);
 }
 
 namespace usb = controller::serial;
@@ -585,8 +624,8 @@ void TestApplicationPreparesAndBroadcastsGo() {
     {Command::Go, Status::Ok, kGoKey},
     {Command::Status, Status::Idle},
   });
-  TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::broadcasts);
-  TEST_ASSERT_EQUAL_UINT32(4, Policy::Transport::sends);
+  TEST_ASSERT_EQUAL_UINT32(3, Policy::Transport::broadcasts);
+  TEST_ASSERT_EQUAL_UINT32(5, Policy::Transport::sends);
 }
 
 void TestUsbTimeoutsDriveRetryWithoutInput() {
@@ -608,7 +647,7 @@ void TestUsbTimeoutsDriveRetryWithoutInput() {
   TEST_ASSERT_TRUE(
     Policy::Now() == timing::LocalTime{} + controller::Preparation::kAckTimeout
   );
-  TEST_ASSERT_EQUAL_UINT32(5, Policy::Transport::sends);
+  TEST_ASSERT_EQUAL_UINT32(6, Policy::Transport::sends);
 }
 
 void TestQueuedConflictBlocksGo() {
@@ -623,6 +662,20 @@ void TestQueuedConflictBlocksGo() {
   TEST_ASSERT_EQUAL_UINT32(0, Policy::Transport::broadcasts);
 }
 
+void TestManualGoDoesNotWaitForAck() {
+  using Policy = TestPolicy<struct EarlyGo>;
+  Policy::Transport::drop_prepare = true;
+  Policy::Run({
+    {Command::Prepare, Status::Preparing, kSingle},
+    {Command::Go, Status::BroadcastUnconfirmed, kGoKey,
+     ReadMode::NonBlocking, ReadMode::OneTick},
+    {Command::Status, Status::Idle},
+  });
+  TEST_ASSERT_TRUE(Policy::Now() == timing::LocalTime{});
+  TEST_ASSERT_EQUAL_UINT32(3, Policy::Transport::broadcasts);
+  TEST_ASSERT_EQUAL_UINT32(4, Policy::Transport::sends);
+}
+
 void TestQueuedAckConfirmsGo() {
   using Policy = TestPolicy<struct ConfirmAtGo>;
   Policy::Transport::deferred_status = CommandId::ResponseOk;
@@ -631,12 +684,12 @@ void TestQueuedAckConfirmsGo() {
     {Command::Prepare, Status::Preparing, kSingle},
     {Command::Go, Status::Ok, kGoKey, ReadMode::NonBlocking, ReadMode::OneTick},
   });
-  TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::broadcasts);
+  TEST_ASSERT_EQUAL_UINT32(3, Policy::Transport::broadcasts);
 }
 
 void TestRadioFaultConsumesGo() {
   using Policy = TestPolicy<struct FaultAtGo>;
-  Policy::Transport::second_go_error = SendError::Fault;
+  Policy::Transport::go_errors[1] = SendError::Fault;
   Policy::Run({
     {Command::Ping, Status::Ok},
     {Command::Prepare, Status::Preparing, kSingle},
@@ -672,8 +725,8 @@ void TestMultiPrepareAndInvalidReplacement() {
     {Command::Status, Status::Idle},
   });
   TEST_ASSERT_EQUAL_UINT32(0, Policy::Transport::adds);
-  TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::broadcasts);
-  TEST_ASSERT_EQUAL_UINT32(4, Policy::Transport::sends);
+  TEST_ASSERT_EQUAL_UINT32(3, Policy::Transport::broadcasts);
+  TEST_ASSERT_EQUAL_UINT32(5, Policy::Transport::sends);
 }
 
 void TestDirectDuringPrepareKeepsAckAndKey() {
@@ -687,7 +740,7 @@ void TestDirectDuringPrepareKeepsAckAndKey() {
     {Command::Go, Status::Ok, kGoKey},
     {Command::Direct, Status::Ok, kDirect},
   });
-  TEST_ASSERT_EQUAL_UINT32(6, Policy::Transport::sends);
+  TEST_ASSERT_EQUAL_UINT32(7, Policy::Transport::sends);
   TEST_ASSERT_EQUAL_UINT32(1, Policy::Transport::adds);
 }
 
@@ -701,7 +754,7 @@ void TestFailedDirectDoesNotRetryOrCancelCue() {
     {Command::Status, Status::Ready},
     {Command::Go, Status::Ok, kGoKey},
   });
-  TEST_ASSERT_EQUAL_UINT32(4, Policy::Transport::sends);
+  TEST_ASSERT_EQUAL_UINT32(5, Policy::Transport::sends);
 }
 
 void TestPrepareRetryPreservesDirectPeer() {
@@ -802,6 +855,11 @@ int RunControllerRadioTests() {
   RUN_TEST(TestRadioFaultStopsFurtherSends);
   RUN_TEST(TestGoSurvivesSecondSendFailure);
   RUN_TEST(TestSecondGoFaultOverridesSuccess);
+  RUN_TEST(TestGoOnlyThirdSendSucceeds);
+  RUN_TEST(TestGoOnlyFirstSendSucceeds);
+  RUN_TEST(TestAllGoSendsFail);
+  RUN_TEST(TestThirdGoFaultOverridesSuccess);
+  RUN_TEST(TestManualGoDoesNotWaitForAck);
   RUN_TEST(TestApplicationPreparesAndBroadcastsGo);
   RUN_TEST(TestUsbTimeoutsDriveRetryWithoutInput);
   RUN_TEST(TestQueuedConflictBlocksGo);

@@ -94,14 +94,18 @@ class Radio {
       return std::unexpected{SendError::Fault};
     }
     const protocol::Go go{key};
-    const auto first{Transmit(espnow::kBroadcastMac, go)};
-    if (!first && first.error() == SendError::Fault) {
-      return std::unexpected{SendError::Fault};
+    constexpr unsigned kGoCopies{3};
+    bool sent{};
+    for (unsigned i{}; i < kGoCopies; ++i) {
+      const auto result{Transmit(espnow::kBroadcastMac, go)};
+      if (result) {
+        sent = true;
+      } else if (result.error() == SendError::Fault) {
+        return std::unexpected{SendError::Fault};
+      }
     }
-    // A fatal error takes precedence even if the first GO was sent.
-    const auto second{Transmit(espnow::kBroadcastMac, go)};
-    if (!second && (!first || second.error() == SendError::Fault)) {
-      return std::unexpected{second.error()};
+    if (!sent) {
+      return std::unexpected{SendError::Retryable};
     }
     return {};
   }

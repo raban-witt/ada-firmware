@@ -35,12 +35,17 @@ class StatsTests(unittest.TestCase):
     def compare(self, end):
         return bench.compare(stats(), end, "ready", 2, 2)
 
-    def test_one_missing_copy_still_delivers_every_cue(self):
+    def test_all_three_copies_received(self):
+        result = self.compare(stats(2, received=6, duplicates=4))
+        self.assertEqual(result["unique_applications"], 2)
+        self.assertEqual(result["issues"], [])
+
+    def test_partial_reception_still_delivers_every_cue(self):
         result = self.compare(stats(2, received=3, duplicates=1))
         self.assertEqual(result["unique_applications"], 2)
         self.assertEqual(result["issues"], [])
 
-    def test_missing_both_copies(self):
+    def test_missing_all_copies(self):
         result = self.compare(stats(2, received=2, duplicates=1, submitted=1, applied=1))
         self.assertEqual(result["unique_applications"], 1)
         self.assertTrue(result["issues"])
@@ -67,7 +72,7 @@ class StatsTests(unittest.TestCase):
         bad = stats(2)
         bad["go"]["processing"]["count"] = 1
         for data in (snapshot(), stats(2, applied=True), stats(2, received=3),
-                     stats(2, received=5, duplicates=3), bad):
+                     stats(2, received=7, duplicates=5), bad):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 self.compare(data)
 

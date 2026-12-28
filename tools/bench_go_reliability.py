@@ -15,6 +15,7 @@ else:
     import bench_latency as latency
     import bench_prepare as prepare
 
+GO_COPIES = 3
 PHASES = ("ready", "immediate", "preparing")
 COUNTERS = ("received", "queue_dropped", "rejected", "unknown", "duplicates",
             "output_full", "submitted", "applied", "repeated_applications")
@@ -41,7 +42,7 @@ def compare(before, after, phase, count, sent):
     delta = {k: b[k] - a[k] for k in COUNTERS}
     if min(delta.values()) < 0:
         raise ValueError("GO counter decreased (restart or wrap)")
-    if delta["received"] > 2 * sent:
+    if delta["received"] > GO_COPIES * sent:
         raise ValueError("More GO packets than scheduled")
     if delta["received"] != sum(delta[k] for k in
             ("queue_dropped", "rejected", "unknown", "duplicates", "output_full", "submitted")):
@@ -67,7 +68,7 @@ def compare(before, after, phase, count, sent):
         issues.append("submitted != applied")
     if unique != sent:
         issues.append("unique applications != GO commands")
-    if delta["duplicates"] > sent:
+    if delta["duplicates"] > (GO_COPIES - 1) * sent:
         issues.append("excess duplicates")
     if count != sent:
         issues.append("skipped unconfirmed Prepare")
@@ -120,17 +121,14 @@ def report(phase, summary, times):
     go, sent = summary["go"], summary["sent"]
     print(f"{phase}: GO commands {sent}, skipped {summary['skipped']}, "
           f"stored prepares {summary['prepare']['stored']}")
-    print(f"  RX {go['received']}/{2 * sent} planned broadcasts, "
+    print(f"  RX {go['received']}/{GO_COPIES * sent} planned broadcasts, "
           f"submitted {go['submitted']}, applied {go['applied']}, "
           f"repeated {go['repeated_applications']}")
     if sent:
         unique = summary["unique_applications"]
         print(f"  Unique applications {unique}/{sent} ({unique / sent:.2%})")
-    # In a clean, isolated run the consumed copy accounts for one extra RX.
-    # We cannot identify which copy arrived first or rescued a missing packet.
-    if not summary["issues"]:
-        both = go["duplicates"]
-        print(f"  Estimated copies per cue: one {sent - both}, both {both}")
+        # Aggregate counters cannot distinguish 1+3 from 2+2 copies.
+        print(f"  RX copies per GO (mean): {go['received'] / sent:.3f}")
     for k in ("duplicates", "unknown", "rejected", "queue_dropped", "output_full"):
         print(f"  {k}: {go[k]}")
     for name in TIMINGS:
@@ -193,7 +191,8 @@ def main(argv=None):
     directory = args.output_dir.expanduser()
     directory.mkdir(parents=True, exist_ok=True)
     stem = directory / time.strftime("ada-go-reliability-%Y%m%d-%H%M%S")
-    meta = dict(mac=args.mac, count=args.n, gap_ms=args.gap_ms, complete=False, phases={})
+    meta = dict(mac=args.mac, count=args.n, gap_ms=args.gap_ms,
+                go_copies=GO_COPIES, complete=False, phases={})
     print(f"OFF only. Broadcast GO. Target {args.mac}. No host GO retries. Stay on the maintenance AP.")
     print(stem.with_suffix(".csv"), stem.with_suffix(".json"), flush=True)
     with stem.with_suffix(".csv").open("x", newline="") as output, \
