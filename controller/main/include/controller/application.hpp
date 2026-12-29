@@ -83,10 +83,24 @@ class Application {
       return;
     }
 
-    cue_.Cancel();
-    mic_sync_ = note == kMicSyncNote;
+    ProcessReplies();
     pitch_bend_.reset();
-    SendDirect(*update);
+
+    bool sent{};
+
+    if (prepared_note_ == note && cue_.state() == CueState::Ready) {
+      const auto key{cue_.key()};
+
+      // Never fall back to Direct after attempting GO.
+      if (cue_.TakeGo(key)) {
+        sent = Policy::Radio::BroadcastGo(key).has_value();
+      }
+    } else {
+      cue_.Cancel();
+      sent = SendDirect(*update);
+    }
+
+    mic_sync_ = sent && note == kMicSyncNote;
   }
 
   void Prepare(std::uint8_t note) {
@@ -107,7 +121,7 @@ class Application {
     }
   }
 
-  void SendDirect(const light::Update& update) {
+  [[nodiscard]] bool SendDirect(const light::Update& update) {
     const Direct command{
       .address = kAthom,
       .group_id = protocol::kNoGroup,
@@ -122,6 +136,8 @@ class Application {
     if (!send_result && send_result.error() == SendError::Fault) {
       cue_.Fail();
     }
+
+    return send_result.has_value();
   }
 
   void FlushBrightness() {
@@ -130,7 +146,7 @@ class Application {
     }
 
     // Send only the latest brightness value received in this cycle.
-    SendDirect(BrightnessUpdate(*pitch_bend_));
+    (void)SendDirect(BrightnessUpdate(*pitch_bend_));
     pitch_bend_.reset();
   }
 

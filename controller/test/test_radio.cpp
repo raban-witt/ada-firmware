@@ -496,6 +496,8 @@ struct MidiInput {
 
 struct MidiRadio {
   inline static unsigned directs{};
+  inline static unsigned go_calls{};
+  inline static protocol::CueKey go_key{};
   inline static unsigned prepares{};
   inline static Direct direct{};
   inline static espnow::MacAddress target{};
@@ -526,6 +528,16 @@ struct MidiRadio {
     return Result();
   }
 
+  // Count logical GO requests. Radio tests cover the three broadcasts.
+  static std::expected<void, SendError> BroadcastGo(protocol::CueKey key) {
+    ++go_calls;
+    go_key = key;
+    if (const auto error{std::exchange(next_error, std::nullopt)}) {
+      return std::unexpected{*error};
+    }
+    return {};
+  }
+
   static bool Receive(Reply& result) {
     if (!reply) {
       return false;
@@ -551,6 +563,8 @@ App& NewApplication(protocol::SessionId session = 17) {
   MidiInput::pending = {};
   MidiPolicy::now = {};
   MidiRadio::directs = 0;
+  MidiRadio::go_calls = 0;
+  MidiRadio::go_key = {};
   MidiRadio::prepares = 0;
   MidiRadio::id = 0;
   MidiRadio::reply.reset();
@@ -581,6 +595,7 @@ void TestMidiDirectWithoutSession() {
   auto& app{NewApplication(0)};
   Step(app, WaitMode::Blocking, {PrepareNote(61), ExecuteNote(60), PrepareNote(62)});
   TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::prepares);
+  TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::go_calls);
   TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
   TEST_ASSERT_TRUE(MidiRadio::direct.address == controller::kAthom);
   TEST_ASSERT_TRUE(MidiRadio::direct.group_id == protocol::kNoGroup);
@@ -641,20 +656,143 @@ void TestMidiExecuteCancelsPendingRetry() {
   MidiPolicy::now += controller::Preparation::kAckTimeout;
   Step(app, WaitMode::Blocking, {ExecuteNote(62)});
   TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::prepares);
+  TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::go_calls);
   TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
   TEST_ASSERT_TRUE(controller::PresetFor(62) == MidiRadio::direct.update);
 }
 
-void TestMidiExecuteReadyCueUsesDirect() {
-  auto& app{NewApplication()};
-  Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
+void PrepareReady(App& app, std::uint8_t note) {
+  Step(app, WaitMode::NonBlocking, {PrepareNote(note)});
   MidiRadio::reply = Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseOk, {}};
   Step(app, WaitMode::Blocking);
+}
+
+void TestMidiReadyCueUsesGoOnce() {
+  auto& app{NewApplication()};
+  PrepareReady(app, 61);
   Step(app, WaitMode::Blocking, {ExecuteNote(61)});
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::go_calls);
+  TEST_ASSERT_TRUE(MidiRadio::go_key == kKey);
+  TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::directs);
+
+  // The key was consumed. A second manual trigger needs Direct.
+  Step(app, WaitMode::Blocking, {ExecuteNote(61)});
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::go_calls);
   TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
   TEST_ASSERT_TRUE(controller::PresetFor(61) == MidiRadio::direct.update);
   Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
   TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::prepare.key.cue_id);
+}
+
+void TestMidiQueuedAckAllowsGoForReplacement() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::NonBlocking, {PrepareNote(60)});
+  Step(app, WaitMode::NonBlocking, {PrepareNote(62)});
+  const auto key{MidiRadio::prepare.key};
+  TEST_ASSERT_EQUAL_UINT32(2, key.cue_id);
+
+  // No intervening Process() call to drain the ACK before Execute().
+  MidiRadio::reply = Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseOk, {}};
+  Step(app, WaitMode::Blocking, {ExecuteNote(62)});
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::go_calls);
+  TEST_ASSERT_TRUE(MidiRadio::go_key == key);
+  TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::directs);
+}
+
+void TestMidiDifferentNoteDiscardsReadyCue() {
+  auto& app{NewApplication()};
+  PrepareReady(app, 61);
+  Step(app, WaitMode::Blocking, {ExecuteNote(62)});
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
+  TEST_ASSERT_TRUE(controller::PresetFor(62) == MidiRadio::direct.update);
+  Step(app, WaitMode::Blocking, {ExecuteNote(61)});
+  TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::directs);
+  TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::go_calls);
+}
+
+void TestMidiUnknownNotePreservesReadyCue() {
+  auto& app{NewApplication()};
+  PrepareReady(app, 61);
+  Step(app, WaitMode::Blocking, {ExecuteNote(90)});
+  TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::go_calls);
+  Step(app, WaitMode::Blocking, {ExecuteNote(61)});
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::go_calls);
+  TEST_ASSERT_TRUE(MidiRadio::go_key == kKey);
+  TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::directs);
+}
+
+void TestMidiUnconfirmedCueUsesDirect() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
+  for (unsigned i{1}; i < controller::Preparation::kMaxAttempts; ++i) {
+    MidiPolicy::now += controller::Preparation::kAckTimeout;
+    Step(app, WaitMode::NonBlocking);
+  }
+  MidiPolicy::now += controller::Preparation::kAckTimeout;
+  Step(app, WaitMode::Blocking);
+  TEST_ASSERT_EQUAL_UINT32(controller::Preparation::kMaxAttempts, MidiRadio::prepares);
+  Step(app, WaitMode::Blocking, {ExecuteNote(61)});
+  TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::go_calls);
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
+  TEST_ASSERT_TRUE(controller::PresetFor(61) == MidiRadio::direct.update);
+}
+
+void TestMidiFailedCueUsesDirect() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
+  MidiRadio::reply = Reply{
+    controller::kAthom, MidiRadio::id, CommandId::ResponseConflict, {}
+  };
+  Step(app, WaitMode::Blocking);
+  Step(app, WaitMode::Blocking, {ExecuteNote(61)});
+  TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::go_calls);
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
+  TEST_ASSERT_TRUE(controller::PresetFor(61) == MidiRadio::direct.update);
+}
+
+void TestMidiGoEnablesAndDisablesMicSync() {
+  auto& app{NewApplication()};
+  PrepareReady(app, 64);
+  Step(app, WaitMode::Blocking, {ExecuteNote(64), kLoud});
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::go_calls);
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
+  TEST_ASSERT_TRUE(MidiRadio::direct.update == controller::BrightnessUpdate(16383));
+
+  PrepareReady(app, 66);
+  Step(app, WaitMode::Blocking, {kQuiet, ExecuteNote(66), kLoud});
+  TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::go_calls);
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
+}
+
+void TestMidiFailedGoConsumesKeyWithoutFallback() {
+  for (const auto error : {SendError::Retryable, SendError::Fault}) {
+    auto& app{NewApplication()};
+    PrepareReady(app, 64);
+    MidiRadio::next_error = error;
+    Step(app, WaitMode::Blocking, {ExecuteNote(64), kLoud});
+    Step(app, WaitMode::Blocking, {kQuiet});
+    TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::go_calls);
+    TEST_ASSERT_TRUE(MidiRadio::go_key == kKey);
+    TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::directs);
+
+    // Only a new user trigger may request another send.
+    Step(app, WaitMode::Blocking, {ExecuteNote(64)});
+    TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::go_calls);
+    TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
+  }
+}
+
+void TestMidiFailedDirectDisablesMicSync() {
+  for (const auto error : {SendError::Retryable, SendError::Fault}) {
+    auto& app{NewApplication()};
+    Step(app, WaitMode::Blocking, {ExecuteNote(64)});
+    MidiRadio::next_error = error;
+    Step(app, WaitMode::Blocking, {kLoud, ExecuteNote(64), kQuiet});
+    Step(app, WaitMode::Blocking, {kLoud});
+    TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::directs);
+    TEST_ASSERT_TRUE(controller::PresetFor(64) == MidiRadio::direct.update);
+    TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::go_calls);
+  }
 }
 
 void TestMidiPrepareTimeoutsWithoutInput() {
@@ -833,7 +971,15 @@ int RunControllerRadioTests() {
   RUN_TEST(TestMidiPrepareDeduplicatesPendingAndReady);
   RUN_TEST(TestMidiReplacesPendingPrepareAndIgnoresOldAck);
   RUN_TEST(TestMidiExecuteCancelsPendingRetry);
-  RUN_TEST(TestMidiExecuteReadyCueUsesDirect);
+  RUN_TEST(TestMidiReadyCueUsesGoOnce);
+  RUN_TEST(TestMidiQueuedAckAllowsGoForReplacement);
+  RUN_TEST(TestMidiDifferentNoteDiscardsReadyCue);
+  RUN_TEST(TestMidiUnknownNotePreservesReadyCue);
+  RUN_TEST(TestMidiUnconfirmedCueUsesDirect);
+  RUN_TEST(TestMidiFailedCueUsesDirect);
+  RUN_TEST(TestMidiGoEnablesAndDisablesMicSync);
+  RUN_TEST(TestMidiFailedGoConsumesKeyWithoutFallback);
+  RUN_TEST(TestMidiFailedDirectDisablesMicSync);
   RUN_TEST(TestMidiPrepareTimeoutsWithoutInput);
   RUN_TEST(TestMidiPrepareSendErrors);
   RUN_TEST(TestMidiNegativeAckAllowsNewPrepare);
