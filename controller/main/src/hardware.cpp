@@ -86,7 +86,9 @@ esp_err_t EspNow::Init() noexcept {
   ESP_RETURN_ON_ERROR(espnow::InitWifi(), kTag, "Wi-Fi setup failed");
   ESP_RETURN_ON_ERROR(espnow::InitEspNow(), kTag, "ESP-NOW setup failed");
   ESP_RETURN_ON_ERROR(
-    esp_now_register_send_cb(OnSent), kTag, "Send callback registration failed"
+    esp_now_register_send_cb(OnSent),
+    kTag,
+    "Send callback registration failed"
   );
   return esp_now_register_recv_cb(OnReceive);
 }
@@ -99,24 +101,43 @@ bool EspNow::AddPeer(const espnow::MacAddress& address) {
   esp_now_peer_info_t peer{};
   peer.ifidx = WIFI_IF_STA;
   std::ranges::copy(address, peer.peer_addr);
+
   const auto start{timing::Now()};
-  const bool ok{esp_now_add_peer(&peer) == ESP_OK};
+  const auto result{esp_now_add_peer(&peer)};
   const auto end{timing::Now()};
+  const bool ok{result == ESP_OK};
+
   tx_trace.Record(
-    TxTrace::Operation::Add, ok ? TxTrace::Result::Ok : TxTrace::Result::Rejected,
-    address, {start, end}
+    TxTrace::Operation::Add,
+    ok ? TxTrace::Result::Ok : TxTrace::Result::Rejected,
+    address,
+    {start, end}
   );
+
+  if (!ok) {
+    ESP_LOGE(kTag, "Cannot add peer: %s", esp_err_to_name(result));
+  }
+
   return ok;
 }
 
 bool EspNow::RemovePeer(const espnow::MacAddress& address) {
   const auto start{timing::Now()};
-  const bool ok{esp_now_del_peer(address.data()) == ESP_OK};
+  const auto result{esp_now_del_peer(address.data())};
   const auto end{timing::Now()};
+  const bool ok{result == ESP_OK};
+
   tx_trace.Record(
-    TxTrace::Operation::Remove, ok ? TxTrace::Result::Ok : TxTrace::Result::Rejected,
-    address, {start, end}
+    TxTrace::Operation::Remove,
+    ok ? TxTrace::Result::Ok : TxTrace::Result::Rejected,
+    address,
+    {start, end}
   );
+
+  if (!ok) {
+    ESP_LOGE(kTag, "Cannot remove peer: %s", esp_err_to_name(result));
+  }
+
   return ok;
 }
 
@@ -132,20 +153,26 @@ void EspNow::WaitForReplies() {
   vTaskDelay(kDiscoveryTimeout);
 }
 
-std::expected<void, SendError> EspNow::Send(
-  const espnow::MacAddress& address, espnow::PayloadView data
-) {
+std::expected<void, SendError>
+EspNow::Send(const espnow::MacAddress& address, espnow::PayloadView data) {
   using Result = TxTrace::Result;
   const auto start{timing::Now()};
   const auto result{esp_now_send(address.data(), data.data(), data.size())};
   const auto returned{timing::Now()};
   Completion completion{};
-  const bool received{result == ESP_OK && send_queue.Receive(completion, kSendTimeout)};
+  const bool received{
+    result == ESP_OK && send_queue.Receive(completion, kSendTimeout)
+  };
   const auto resumed{timing::Now()};
   const auto record{[&](Result outcome) {
     tx_trace.Record(
-      TxTrace::Operation::Send, outcome, address,
-      {start, returned, resumed, timing::Now(),
+      TxTrace::Operation::Send,
+      outcome,
+      address,
+      {start,
+       returned,
+       resumed,
+       timing::Now(),
        received ? std::optional{completion.received} : std::nullopt},
       data
     );
@@ -181,17 +208,23 @@ esp_err_t UsbSerial::Init() noexcept {
 int UsbSerial::Read(std::span<std::uint8_t> bytes, serial::ReadMode mode) {
   TickType_t wait{};
   switch (mode) {
-    case serial::ReadMode::Blocking: wait = portMAX_DELAY; break;
-    case serial::ReadMode::NonBlocking: wait = 0; break;
-    case serial::ReadMode::OneTick: wait = 1; break;
+    case serial::ReadMode::Blocking:
+      wait = portMAX_DELAY;
+      break;
+    case serial::ReadMode::NonBlocking:
+      wait = 0;
+      break;
+    case serial::ReadMode::OneTick:
+      wait = 1;
+      break;
   }
   return usb_serial_jtag_read_bytes(bytes.data(), bytes.size(), wait);
 }
 
 void UsbSerial::Write(std::span<const std::uint8_t> reply) {
-  const auto written{usb_serial_jtag_write_bytes(
-    reply.data(), reply.size(), pdMS_TO_TICKS(500)
-  )};
+  const auto written{
+    usb_serial_jtag_write_bytes(reply.data(), reply.size(), pdMS_TO_TICKS(500))
+  };
   if (written != static_cast<int>(reply.size())) {
     ESP_LOGE(kTag, "USB reply failed");
   }

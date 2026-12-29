@@ -52,10 +52,20 @@ esp_err_t UsbMidi::Init() noexcept {
   return tinyusb_driver_install(&config);
 }
 
-void UsbMidi::Wait() noexcept {
-  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-}
+void UsbMidi::Wait(midi::WaitMode mode) noexcept {
+  switch (mode) {
+    case midi::WaitMode::Blocking:
+      ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+      break;
 
+    case midi::WaitMode::OneTick:
+      ulTaskNotifyTake(pdTRUE, 1);
+      break;
+
+    case midi::WaitMode::NonBlocking:
+      break;
+  }
+}
 std::optional<midi::Packet> UsbMidi::Read() noexcept {
   midi::Packet packet{};
   if (!tud_midi_packet_read(packet.data())) {

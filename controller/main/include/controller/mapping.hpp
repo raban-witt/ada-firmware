@@ -4,19 +4,23 @@
 #include <optional>
 
 #include "controller/midi.hpp"
+#include "espnow/types.hpp"
 #include "light/update.hpp"
 
 namespace controller {
 
-inline constexpr std::uint8_t kSignalChannelIndex{0};  // Channel 1 in Ableton.
-inline constexpr std::uint8_t kCueChannelIndex{1};     // Channel 2 in Ableton.
+inline constexpr espnow::MacAddress kAthom{0x10, 0x00, 0x3B, 0xDB, 0x82, 0xC9};
+
+inline constexpr std::uint8_t kSignalChannelIndex{0};   // Channel 1 in Ableton
+inline constexpr std::uint8_t kCueChannelIndex{1};      // Channel 2 in Ableton
+inline constexpr std::uint8_t kPrepareChannelIndex{2};  // Channel 3 in Ableton
 
 inline constexpr std::uint8_t kMicSyncNote{64};
 
 [[nodiscard]] constexpr std::optional<light::Update> PresetFor(
   std::uint8_t note
 ) noexcept {
-  constexpr animation::Duration kFadeDuration{2'000'000};
+  constexpr animation::Duration kFadeDuration{2'000'000};  // 2 seconds
 
   light::Update update;
 

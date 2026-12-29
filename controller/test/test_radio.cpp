@@ -1,9 +1,10 @@
 #include <algorithm>
 #include <array>
-#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <expected>
-#include <optional>
 #include <initializer_list>
+#include <optional>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -11,6 +12,8 @@
 #include <unity.h>
 
 #include "controller/application.hpp"
+#include "controller/mapping.hpp"
+#include "controller/midi.hpp"
 #include "controller/radio.hpp"
 #include "espnow/addressed_prepare.hpp"
 #include "espnow/types.hpp"
@@ -101,9 +104,7 @@ struct FakeTransport {
   inline static unsigned sends{};
   inline static unsigned adds{};
   inline static unsigned removals{};
-  inline static bool multi{};
   inline static std::uint8_t last_group{};
-  inline static std::optional<SendError> direct_error;
   inline static bool drop_prepare{};
   inline static timing::LocalTime now{};
   inline static bool fail_add{};
@@ -114,8 +115,6 @@ struct FakeTransport {
   inline static std::optional<Reply> reply;
   inline static std::optional<SendError> next_error;
   inline static std::array<std::optional<SendError>, 3> go_errors{};
-  inline static std::optional<CommandId> deferred_status;
-  inline static std::optional<Reply> deferred_reply;
   inline static std::array<protocol::PacketId, 3> go_ids{};
   inline static unsigned broadcasts{};
 
@@ -190,34 +189,13 @@ struct FakeTransport {
           return std::unexpected{SendError::Fault};
         }
         source = command->target;
-        auto expected{kPrepare};
-        if (multi) {
-          if (sends > 3 || source != (sends == 2 ? kOther : kPeer)) {
-            return std::unexpected{SendError::Fault};
-          }
-          expected.update = {};
-          if (source == kPeer) {
-            expected.update.Set(light::Parameter::Red, {.red = 42});
-          } else {
-            expected.update.To(
-              light::Parameter::Blue, {.blue = 7}, 500, animation::Easing::Linear
-            );
-          }
-        }
-        if (command->prepare != expected) {
+        if (command->prepare != kPrepare) {
           return std::unexpected{SendError::Fault};
         }
         break;
       }
       case CommandId::LightUpdate:
         last_group = header->group_id;
-        if (deferred_reply) {
-          reply = std::exchange(deferred_reply, std::nullopt);
-          now += controller::Preparation::kAckTimeout;
-        }
-        if (direct_error) {
-          return std::unexpected{*direct_error};
-        }
         if (!protocol::LightUpdate::Decode(payload)) {
           return std::unexpected{SendError::Fault};
         }
@@ -245,10 +223,8 @@ struct FakeTransport {
       drop_prepare = false;
       return {};
     }
-    if (header->command_id == CommandId::AddressedPrepare && deferred_status) {
-      deferred_reply = Reply{source, header->packet_id, *deferred_status, {}};
-    } else if (header->command_id == CommandId::Ping ||
-               header->command_id == CommandId::AddressedPrepare) {
+    if (header->command_id == CommandId::Ping ||
+        header->command_id == CommandId::AddressedPrepare) {
       reply = Reply{source, header->packet_id, CommandId::ResponseOk, now};
     }
     return {};
@@ -496,265 +472,274 @@ void TestThirdGoFaultOverridesSuccess() {
   TEST_ASSERT_EQUAL_UINT32(3, Transport::broadcasts);
 }
 
-namespace usb = controller::serial;
-using usb::Command;
-using usb::ReadMode;
-using usb::Status;
+using controller::midi::Packet;
+using controller::midi::WaitMode;
 
-struct Exchange {
-  Command command;
-  Status expected;
-  usb::Bytes payload{};
-  ReadMode body{ReadMode::Blocking};
-  ReadMode delimiter{ReadMode::Blocking};
-  std::span<const ReadMode> empty_reads{};
-};
+// Literal USB-MIDI bytes keep the tests independent of the decoder constants.
+constexpr Packet ExecuteNote(std::uint8_t note) { return {0x09, 0x91, note, 100}; }
+constexpr Packet PrepareNote(std::uint8_t note) { return {0x09, 0x92, note, 100}; }
+constexpr Packet kQuiet{0x0E, 0xE0, 0, 0};
+constexpr Packet kLoud{0x0E, 0xE0, 127, 127};
 
-template <typename Scenario>
-struct TestPolicy {
-  using Transport = FakeTransport<Scenario>;
-  using Radio = controller::Radio<Transport>;
-  using Serial = TestPolicy;
+struct MidiInput {
+  inline static std::span<const Packet> pending;
 
-  inline static std::span<const Exchange> script;
-  inline static std::uint32_t id{};
-  inline static bool waiting{};
-  inline static std::size_t empty_reads{};
-
-  static timing::LocalTime Now() { return Transport::now; }
-
-  static int Read(std::span<std::uint8_t> bytes, ReadMode mode) {
-    if (script.empty()) {
-      return -1;
+  static std::optional<Packet> Read() {
+    if (pending.empty()) {
+      return std::nullopt;
     }
-    const auto& step{script.front()};
-    if (empty_reads < step.empty_reads.size()) {
-      TEST_ASSERT_TRUE(mode == step.empty_reads[empty_reads]);
-      ++empty_reads;
-      if (mode == ReadMode::OneTick) {
-        Transport::now += std::chrono::milliseconds{10};
-      }
-      return 0;
-    }
-    if (!waiting) {
-      TEST_ASSERT_TRUE(mode == step.body);
-      waiting = true;
-      const auto size{usb::Encode(bytes, {
-        std::to_underlying(step.command), ++id, step.payload
-      })};
-      // Split before the delimiter to exercise polling during a frame.
-      return static_cast<int>(size) - 1;
-    }
-    TEST_ASSERT_TRUE(mode == step.delimiter);
-    bytes[0] = 0;
-    // Direct tests inject the reply inside Send() instead.
-    if (Transport::deferred_reply && step.command != Command::Direct) {
-      Transport::reply = std::exchange(Transport::deferred_reply, std::nullopt);
-    }
-    return 1;
-  }
-
-  static void Write(usb::Bytes reply) {
-    std::array<std::uint8_t, 64> buffer{};
-    TEST_ASSERT_TRUE(waiting && !reply.empty() && reply.size() <= buffer.size());
-    TEST_ASSERT_EQUAL_UINT32(0, reply.back());
-    std::ranges::copy(reply, buffer.begin());
-    const auto frame{usb::Decode(std::span{buffer}.first(reply.size() - 1))};
-    const auto& step{script.front()};
-    TEST_ASSERT_TRUE(frame && frame->id == id && !frame->payload.empty());
-    TEST_ASSERT_EQUAL_HEX8(std::to_underlying(step.command) | 0x80, frame->opcode);
-    TEST_ASSERT_EQUAL_HEX8(std::to_underlying(step.expected), frame->payload[0]);
-    const auto data{frame->payload.subspan(1)};
-    if (step.expected == Status::Preparing || step.expected == Status::Ready ||
-        step.expected == Status::Failed) {
-      TEST_ASSERT_TRUE(data.size() >= 8);
-      TEST_ASSERT_TRUE(protocol::DecodeCueKey(data.first<8>()) == kKey);
-      const unsigned total{Transport::multi ? 2u : 1u};
-      if (step.command == Command::Status) {
-        const auto progress{data.last(3)};
-        TEST_ASSERT_EQUAL_UINT32(total, progress[0]);
-        TEST_ASSERT_EQUAL_UINT32(step.expected == Status::Ready ? total : 0u,
-                                 progress[1]);
-        TEST_ASSERT_EQUAL_UINT32(0, progress[2]);
-      }
-      if (step.expected != Status::Preparing) {
-        TEST_ASSERT_TRUE(data.size() >= 12);
-        TEST_ASSERT_EQUAL_UINT32(total, protocol::ReadUint32LE(data, 8));
-      }
-      if (step.expected == Status::Ready) {
-        TEST_ASSERT_EQUAL_UINT32(23, data.size());
-        TEST_ASSERT_EQUAL_UINT32(0, protocol::ReadUint32LE(data, 12));
-      }
-    } else if (step.command == Command::Ping && step.expected == Status::Ok) {
-      TEST_ASSERT_TRUE(std::ranges::equal(data, kPeer));
-    } else {
-      TEST_ASSERT_TRUE(data.empty());
-    }
-    waiting = false;
-    empty_reads = 0;
-    script = script.subspan(1);
-  }
-
-  static void Run(std::initializer_list<Exchange> exchanges) {
-    script = exchanges;
-    TEST_ASSERT_EQUAL_INT(ESP_OK, Radio::Init());
-    static controller::Application<TestPolicy> application{kKey.session_id};
-    application.Run();
-    TEST_ASSERT_TRUE(script.empty() && !waiting);
+    const auto packet{pending.front()};
+    pending = pending.subspan(1);
+    return packet;
   }
 };
 
-constexpr std::array<std::uint8_t, 11> kSingle{1, 2, 2, 3, 4, 5, 6, 1, 0, 42, 0};
-constexpr std::array<std::uint8_t, 11> kDirect{2, 2, 3, 4, 5, 7, 0, 1, 0, 7, 0};
-constexpr std::array<std::uint8_t, 8> kGoKey{17, 0, 0, 0, 1, 0, 0, 0};
+struct MidiRadio {
+  inline static unsigned directs{};
+  inline static unsigned prepares{};
+  inline static Direct direct{};
+  inline static espnow::MacAddress target{};
+  inline static protocol::Prepare prepare{};
+  inline static protocol::PacketId id{};
+  inline static std::optional<Reply> reply;
+  inline static std::optional<SendError> next_error;
 
-constexpr std::array<std::uint8_t, 26> kMulti{
-  2,
-  2, 2, 3, 4, 5, 6, 1, 0, 42, 0,
-  2, 2, 3, 4, 5, 7, 0x20, 0, 7, 0, 0xF4, 1, 0, 0, 0
+  static controller::SendResult Result() {
+    if (const auto error{std::exchange(next_error, std::nullopt)}) {
+      return std::unexpected{*error};
+    }
+    return ++id;
+  }
+
+  static controller::SendResult Send(const Direct& command) {
+    ++directs;
+    direct = command;
+    return Result();
+  }
+
+  static controller::SendResult Send(
+    const espnow::MacAddress& address, const protocol::Prepare& command
+  ) {
+    ++prepares;
+    target = address;
+    prepare = command;
+    return Result();
+  }
+
+  static bool Receive(Reply& result) {
+    if (!reply) {
+      return false;
+    }
+    result = *reply;
+    reply.reset();
+    return true;
+  }
 };
 
-void TestApplicationPreparesAndBroadcastsGo() {
-  using Policy = TestPolicy<struct Confirmed>;
-  Policy::Transport::deferred_status = CommandId::ResponseOk;
-  Policy::Run({
-    {Command::Ping, Status::Ok},
-    {Command::Prepare, Status::Preparing, kSingle},
-    {Command::Status, Status::Ready, {}, ReadMode::NonBlocking, ReadMode::OneTick},
-    {Command::Go, Status::Ok, kGoKey},
-    {Command::Status, Status::Idle},
-  });
-  TEST_ASSERT_EQUAL_UINT32(3, Policy::Transport::broadcasts);
-  TEST_ASSERT_EQUAL_UINT32(5, Policy::Transport::sends);
+struct MidiPolicy {
+  using Midi = MidiInput;
+  using Radio = MidiRadio;
+  inline static timing::LocalTime now{};
+  static timing::LocalTime Now() { return now; }
+};
+
+using App = controller::Application<MidiPolicy>;
+
+App& NewApplication(protocol::SessionId session = 17) {
+  // Keep the receiver table off the test task's stack.
+  static std::optional<App> app;
+  MidiInput::pending = {};
+  MidiPolicy::now = {};
+  MidiRadio::directs = 0;
+  MidiRadio::prepares = 0;
+  MidiRadio::id = 0;
+  MidiRadio::reply.reset();
+  MidiRadio::next_error.reset();
+  return app.emplace(session);
 }
 
-void TestUsbTimeoutsDriveRetryWithoutInput() {
-  using Policy = TestPolicy<struct MissingAck>;
-  Policy::Transport::multi = true;
-  Policy::Transport::drop_prepare = true;
-  // After Busy, only timed reads advance the clock until the retry.
-  constexpr std::array silent{
-    ReadMode::OneTick, ReadMode::OneTick, ReadMode::OneTick,
-    ReadMode::OneTick, ReadMode::OneTick,
-    ReadMode::NonBlocking
-  };
-  Policy::Run({
-    {Command::Prepare, Status::Preparing, kMulti},
-    // The second ACK alone cannot finish this cue.
-    {Command::Prepare, Status::Busy, kMulti, ReadMode::NonBlocking, ReadMode::NonBlocking},
-    {Command::Go, Status::Ok, kGoKey, ReadMode::Blocking, ReadMode::Blocking, silent},
-  });
-  TEST_ASSERT_TRUE(
-    Policy::Now() == timing::LocalTime{} + controller::Preparation::kAckTimeout
-  );
-  TEST_ASSERT_EQUAL_UINT32(6, Policy::Transport::sends);
+void Step(App& app, WaitMode expected, std::initializer_list<Packet> packets = {}) {
+  MidiInput::pending = {packets.begin(), packets.size()};
+  const auto mode{app.Process()};
+  TEST_ASSERT_TRUE(MidiInput::pending.empty());
+  MidiInput::pending = {};
+  TEST_ASSERT_TRUE(mode == expected);
 }
 
-void TestQueuedConflictBlocksGo() {
-  using Policy = TestPolicy<struct Conflict>;
-  Policy::Transport::deferred_status = CommandId::ResponseConflict;
-  Policy::Run({
-    {Command::Ping, Status::Ok},
-    {Command::Prepare, Status::Preparing, kSingle},
-    {Command::Go, Status::Cue, kGoKey, ReadMode::NonBlocking, ReadMode::OneTick},
-    {Command::Status, Status::Failed},
+void TestMidiIgnoresUnrelatedMessages() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::Blocking, {
+    {0x08, 0x81, 60, 64}, {0x09, 0x91, 60, 0}, {0x09, 0x92, 61, 0},
+    {0x09, 0x90, 60, 100}, {0x0B, 0xB1, 60, 100},
+    ExecuteNote(59), PrepareNote(67), kLoud
   });
-  TEST_ASSERT_EQUAL_UINT32(0, Policy::Transport::broadcasts);
+  TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::directs);
+  TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::prepares);
 }
 
-void TestManualGoDoesNotWaitForAck() {
-  using Policy = TestPolicy<struct EarlyGo>;
-  Policy::Transport::drop_prepare = true;
-  Policy::Run({
-    {Command::Prepare, Status::Preparing, kSingle},
-    {Command::Go, Status::BroadcastUnconfirmed, kGoKey,
-     ReadMode::NonBlocking, ReadMode::OneTick},
-    {Command::Status, Status::Idle},
-  });
-  TEST_ASSERT_TRUE(Policy::Now() == timing::LocalTime{});
-  TEST_ASSERT_EQUAL_UINT32(3, Policy::Transport::broadcasts);
-  TEST_ASSERT_EQUAL_UINT32(4, Policy::Transport::sends);
+void TestMidiDirectWithoutSession() {
+  auto& app{NewApplication(0)};
+  Step(app, WaitMode::Blocking, {PrepareNote(61), ExecuteNote(60), PrepareNote(62)});
+  TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::prepares);
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
+  TEST_ASSERT_TRUE(MidiRadio::direct.address == controller::kAthom);
+  TEST_ASSERT_TRUE(MidiRadio::direct.group_id == protocol::kNoGroup);
+  TEST_ASSERT_TRUE(controller::PresetFor(60) == MidiRadio::direct.update);
 }
 
-void TestQueuedAckConfirmsGo() {
-  using Policy = TestPolicy<struct ConfirmAtGo>;
-  Policy::Transport::deferred_status = CommandId::ResponseOk;
-  Policy::Run({
-    {Command::Ping, Status::Ok},
-    {Command::Prepare, Status::Preparing, kSingle},
-    {Command::Go, Status::Ok, kGoKey, ReadMode::NonBlocking, ReadMode::OneTick},
-  });
-  TEST_ASSERT_EQUAL_UINT32(3, Policy::Transport::broadcasts);
+void TestMidiCoalescesPitchBendIncludingZero() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::Blocking, {ExecuteNote(64)});
+  TEST_ASSERT_TRUE(controller::PresetFor(64) == MidiRadio::direct.update);
+  Step(app, WaitMode::Blocking, {kQuiet, kLoud, {0x0E, 0xE0, 1, 2}});
+  TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::directs);
+  TEST_ASSERT_TRUE(MidiRadio::direct.update == controller::BrightnessUpdate(257));
+  Step(app, WaitMode::Blocking, {kLoud, kQuiet, {0x0E, 0xE1, 127, 127}});
+  TEST_ASSERT_TRUE(MidiRadio::direct.update == controller::BrightnessUpdate(0));
+  Step(app, WaitMode::Blocking);
+  TEST_ASSERT_EQUAL_UINT32(3, MidiRadio::directs);
 }
 
-void TestRadioFaultConsumesGo() {
-  using Policy = TestPolicy<struct FaultAtGo>;
-  Policy::Transport::go_errors[1] = SendError::Fault;
-  Policy::Run({
-    {Command::Ping, Status::Ok},
-    {Command::Prepare, Status::Preparing, kSingle},
-    {Command::Go, Status::RadioFault, kGoKey, ReadMode::NonBlocking},
-    {Command::Go, Status::Cue, kGoKey},
-    {Command::Status, Status::Idle},
-  });
-  TEST_ASSERT_EQUAL_UINT32(2, Policy::Transport::broadcasts);
+void TestMidiExecutionDiscardsPendingBrightness() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::Blocking, {ExecuteNote(64), kLoud, ExecuteNote(66), kLoud});
+  TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::directs);
+  TEST_ASSERT_TRUE(controller::PresetFor(66) == MidiRadio::direct.update);
 }
 
-void TestMultiPrepareAndInvalidReplacement() {
-  using Policy = TestPolicy<struct Multi>;
-  Policy::Transport::multi = true;
-  constexpr auto& cue{kMulti};
-  auto duplicate{cue};
-  duplicate[16] = 6;
-  auto multicast{cue};
-  multicast[11] = 3;
-  const auto truncated{std::span{cue}.first(25)};
-  Policy::Run({
-    {Command::Prepare, Status::InvalidPayload, truncated},
-    {Command::Prepare, Status::Preparing, cue},
-    // The second ACK arrives while reading this replacement. Validate it
-    // instead of returning Busy, and keep the original cue available for GO.
-    {Command::Prepare, Status::InvalidPayload, truncated,
-     ReadMode::NonBlocking, ReadMode::NonBlocking},
-    {Command::Status, Status::Ready},
-    {Command::Prepare, Status::InvalidPayload, duplicate},
-    {Command::Prepare, Status::InvalidPayload, multicast},
-    {Command::Prepare, Status::InvalidPayload, truncated},
-    {Command::Status, Status::Ready},
-    {Command::Go, Status::Ok, kGoKey},
-    {Command::Status, Status::Idle},
-  });
-  TEST_ASSERT_EQUAL_UINT32(0, Policy::Transport::adds);
-  TEST_ASSERT_EQUAL_UINT32(3, Policy::Transport::broadcasts);
-  TEST_ASSERT_EQUAL_UINT32(5, Policy::Transport::sends);
+void TestMidiPrepareDeduplicatesPendingAndReady() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
+  TEST_ASSERT_TRUE(MidiRadio::target == controller::kAthom);
+  TEST_ASSERT_TRUE(MidiRadio::prepare.key == kKey);
+  TEST_ASSERT_TRUE(controller::PresetFor(61) == MidiRadio::prepare.update);
+  Step(app, WaitMode::OneTick, {PrepareNote(61), ExecuteNote(90), PrepareNote(90)});
+  MidiRadio::reply = Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseOk, {}};
+  Step(app, WaitMode::Blocking);
+  Step(app, WaitMode::Blocking, {PrepareNote(61)});
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::prepares);
+  TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::directs);
 }
 
-void TestDirectDuringPrepareKeepsAckAndKey() {
-  using Policy = TestPolicy<struct During>;
-  Policy::Transport::deferred_status = CommandId::ResponseOk;
-  Policy::Run({
-    {Command::Prepare, Status::Preparing, kSingle},
-    {Command::Direct, Status::Ok, kDirect, ReadMode::NonBlocking, ReadMode::OneTick},
-    {Command::Status, Status::Ready},
-    {Command::Direct, Status::Ok, kDirect},
-    {Command::Go, Status::Ok, kGoKey},
-    {Command::Direct, Status::Ok, kDirect},
-  });
-  TEST_ASSERT_EQUAL_UINT32(7, Policy::Transport::sends);
-  TEST_ASSERT_EQUAL_UINT32(1, Policy::Transport::adds);
+void TestMidiReplacesPendingPrepareAndIgnoresOldAck() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
+  const auto first{MidiRadio::id};
+  Step(app, WaitMode::NonBlocking, {PrepareNote(62)});
+  TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::prepares);
+  TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::prepare.key.cue_id);
+  TEST_ASSERT_TRUE(controller::PresetFor(62) == MidiRadio::prepare.update);
+  MidiRadio::reply = Reply{controller::kAthom, first, CommandId::ResponseOk, {}};
+  Step(app, WaitMode::OneTick);
+  MidiRadio::reply = Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseOk, {}};
+  Step(app, WaitMode::Blocking);
 }
 
-void TestFailedDirectDoesNotRetryOrCancelCue() {
-  using Policy = TestPolicy<struct FailedDirect>;
-  Policy::Transport::deferred_status = CommandId::ResponseOk;
-  Policy::Transport::direct_error = SendError::Retryable;
-  Policy::Run({
-    {Command::Prepare, Status::Preparing, kSingle},
-    {Command::Direct, Status::Send, kDirect, ReadMode::NonBlocking, ReadMode::OneTick},
-    {Command::Status, Status::Ready},
-    {Command::Go, Status::Ok, kGoKey},
-  });
-  TEST_ASSERT_EQUAL_UINT32(5, Policy::Transport::sends);
+void TestMidiExecuteCancelsPendingRetry() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::NonBlocking, {PrepareNote(62)});
+  MidiPolicy::now += controller::Preparation::kAckTimeout;
+  Step(app, WaitMode::Blocking, {ExecuteNote(62)});
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::prepares);
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
+  TEST_ASSERT_TRUE(controller::PresetFor(62) == MidiRadio::direct.update);
+}
+
+void TestMidiExecuteReadyCueUsesDirect() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
+  MidiRadio::reply = Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseOk, {}};
+  Step(app, WaitMode::Blocking);
+  Step(app, WaitMode::Blocking, {ExecuteNote(61)});
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
+  TEST_ASSERT_TRUE(controller::PresetFor(61) == MidiRadio::direct.update);
+  Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
+  TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::prepare.key.cue_id);
+}
+
+void TestMidiPrepareTimeoutsWithoutInput() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
+  for (unsigned attempt{1}; attempt <= 3; ++attempt) {
+    Step(app, WaitMode::OneTick);
+    TEST_ASSERT_EQUAL_UINT32(attempt, MidiRadio::prepares);
+    TEST_ASSERT_TRUE(MidiRadio::prepare.key == kKey);
+    MidiPolicy::now += controller::Preparation::kAckTimeout;
+    Step(app, attempt == 3 ? WaitMode::Blocking : WaitMode::NonBlocking);
+  }
+  Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
+  TEST_ASSERT_EQUAL_UINT32(4, MidiRadio::prepares);
+  TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::prepare.key.cue_id);
+}
+
+void TestMidiPrepareSendErrors() {
+  auto& app{NewApplication()};
+  MidiRadio::next_error = SendError::Retryable;
+  Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
+  MidiRadio::next_error = SendError::Fault;
+  Step(app, WaitMode::Blocking);
+  Step(app, WaitMode::Blocking);
+  TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::prepares);
+  TEST_ASSERT_TRUE(MidiRadio::prepare.key == kKey);
+}
+
+void TestMidiNegativeAckAllowsNewPrepare() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
+  MidiRadio::reply = Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseConflict, {}};
+  Step(app, WaitMode::Blocking);
+  Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
+  TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::prepare.key.cue_id);
+}
+
+void TestMidiBrightnessPreservesPrepare() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::NonBlocking, {ExecuteNote(64), PrepareNote(65)});
+  const auto id{MidiRadio::id};
+  MidiRadio::next_error = SendError::Retryable;
+  Step(app, WaitMode::OneTick, {kLoud});
+  TEST_ASSERT_TRUE(MidiRadio::direct.update == controller::BrightnessUpdate(16383));
+  MidiRadio::reply = Reply{controller::kAthom, id, CommandId::ResponseOk, {}};
+  MidiPolicy::now += controller::Preparation::kAckTimeout;
+  Step(app, WaitMode::Blocking, {kQuiet});
+  Step(app, WaitMode::Blocking, {PrepareNote(65)});
+  TEST_ASSERT_EQUAL_UINT32(3, MidiRadio::directs);
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::prepares);
+}
+
+void TestMidiBrightnessFaultStopsPrepare() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::NonBlocking, {ExecuteNote(64), PrepareNote(60)});
+  MidiRadio::next_error = SendError::Fault;
+  Step(app, WaitMode::Blocking, {kLoud});
+  MidiPolicy::now += controller::Preparation::kAckTimeout;
+  Step(app, WaitMode::Blocking);
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::prepares);
+  TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::directs);
+}
+
+void TestMidiBatchLimitStillPollsCue() {
+  auto& app{NewApplication()};
+  Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
+  MidiPolicy::now += controller::Preparation::kAckTimeout;
+  std::array<Packet, 33> packets{};
+  packets.back() = ExecuteNote(60);
+  MidiInput::pending = packets;
+  TEST_ASSERT_TRUE(app.Process() == WaitMode::NonBlocking);
+  TEST_ASSERT_EQUAL_UINT32(1, MidiInput::pending.size());
+  TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::prepares);
+  TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::directs);
+  TEST_ASSERT_TRUE(app.Process() == WaitMode::Blocking);
+  TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
+}
+
+void TestMidiFullBatchOverridesBlockingWait() {
+  auto& app{NewApplication()};
+  std::array<Packet, 32> ignored{};
+  MidiInput::pending = ignored;
+  TEST_ASSERT_TRUE(app.Process() == WaitMode::NonBlocking);
+  TEST_ASSERT_TRUE(MidiInput::pending.empty());
+  Step(app, WaitMode::Blocking);
 }
 
 void TestPrepareRetryPreservesDirectPeer() {
@@ -789,6 +774,7 @@ void TestPrepareRetryPreservesDirectPeer() {
 }
 
 void TestDirectPayloadValidation() {
+  constexpr std::array<std::uint8_t, 11> kDirect{2, 2, 3, 4, 5, 7, 0, 1, 0, 7, 0};
   const auto decoded{controller::DecodeDirect(kDirect)};
   TEST_ASSERT_TRUE(decoded && decoded->address == kOther);
   TEST_ASSERT_TRUE(decoded->update.transition(light::Parameter::Red).to == 7);
@@ -811,25 +797,6 @@ void TestDirectPayloadValidation() {
   TEST_ASSERT_FALSE(controller::DecodeDirect(bytes).has_value());
   std::fill_n(bytes.begin(), 6, 0);
   TEST_ASSERT_FALSE(controller::DecodeDirect(bytes).has_value());
-}
-
-void TestMalformedRequestsHaveNoEffect() {
-  using Policy = TestPolicy<struct Invalid>;
-  constexpr std::array<std::uint8_t, 8> zero{};
-  Policy::Run({
-    {Command::Go, Status::InvalidPayload},
-    {Command::Go, Status::InvalidPayload, zero},
-    {Command::Ping, Status::InvalidPayload, kGoKey},
-    {Command::Direct, Status::InvalidPayload, kGoKey},
-    {static_cast<Command>(5), Status::Unknown},
-    {static_cast<Command>(7), Status::Unknown},
-    {static_cast<Command>(8), Status::Unknown},
-    {static_cast<Command>(9), Status::Unknown},
-    {static_cast<Command>(10), Status::Unknown},
-    {static_cast<Command>(0x70), Status::Unknown},
-    {Command::Echo, Status::Ok},
-  });
-  TEST_ASSERT_EQUAL_UINT32(0, Policy::Transport::sends);
 }
 
 }  // namespace
@@ -859,18 +826,23 @@ int RunControllerRadioTests() {
   RUN_TEST(TestGoOnlyFirstSendSucceeds);
   RUN_TEST(TestAllGoSendsFail);
   RUN_TEST(TestThirdGoFaultOverridesSuccess);
-  RUN_TEST(TestManualGoDoesNotWaitForAck);
-  RUN_TEST(TestApplicationPreparesAndBroadcastsGo);
-  RUN_TEST(TestUsbTimeoutsDriveRetryWithoutInput);
-  RUN_TEST(TestQueuedConflictBlocksGo);
-  RUN_TEST(TestQueuedAckConfirmsGo);
-  RUN_TEST(TestRadioFaultConsumesGo);
-  RUN_TEST(TestMultiPrepareAndInvalidReplacement);
-  RUN_TEST(TestDirectDuringPrepareKeepsAckAndKey);
-  RUN_TEST(TestFailedDirectDoesNotRetryOrCancelCue);
+  RUN_TEST(TestMidiIgnoresUnrelatedMessages);
+  RUN_TEST(TestMidiDirectWithoutSession);
+  RUN_TEST(TestMidiCoalescesPitchBendIncludingZero);
+  RUN_TEST(TestMidiExecutionDiscardsPendingBrightness);
+  RUN_TEST(TestMidiPrepareDeduplicatesPendingAndReady);
+  RUN_TEST(TestMidiReplacesPendingPrepareAndIgnoresOldAck);
+  RUN_TEST(TestMidiExecuteCancelsPendingRetry);
+  RUN_TEST(TestMidiExecuteReadyCueUsesDirect);
+  RUN_TEST(TestMidiPrepareTimeoutsWithoutInput);
+  RUN_TEST(TestMidiPrepareSendErrors);
+  RUN_TEST(TestMidiNegativeAckAllowsNewPrepare);
+  RUN_TEST(TestMidiBrightnessPreservesPrepare);
+  RUN_TEST(TestMidiBrightnessFaultStopsPrepare);
+  RUN_TEST(TestMidiBatchLimitStillPollsCue);
+  RUN_TEST(TestMidiFullBatchOverridesBlockingWait);
   RUN_TEST(TestPrepareRetryPreservesDirectPeer);
   RUN_TEST(TestDirectPayloadValidation);
-  RUN_TEST(TestMalformedRequestsHaveNoEffect);
   return UNITY_END();
 }
 

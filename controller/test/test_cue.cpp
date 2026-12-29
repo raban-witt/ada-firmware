@@ -7,9 +7,9 @@
 #include <unity.h>
 
 #include "controller/cue.hpp"
-#include "test_updates.hpp"
 #include "controller/preparation.hpp"
 #include "espnow/types.hpp"
+#include "test_updates.hpp"
 #include "tests.hpp"
 
 namespace tests {
@@ -59,13 +59,13 @@ void TestPreparedFadeMatchesManualCommand() {
 void TestNewExecutionNewKey() {
   auto& cue{NewCue(17)};
   TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
-  TEST_ASSERT_FALSE(cue.Begin(kPeer, kUpdate));
   const protocol::CueKey first{17, 1};
   TEST_ASSERT_TRUE(cue.prepare().key == first);
   TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
   cue.Sent(1, kStart);
   cue.HandleReply({kPeer, 1, CommandId::ResponseOk, kBefore});
   TEST_ASSERT_TRUE(cue.state() == CueState::Ready);
+
   TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
   TEST_ASSERT_FALSE(cue.TakeGo(first));
   TEST_ASSERT_TRUE(cue.TakeGo({17, 2}));
@@ -105,8 +105,10 @@ void TestMissingAcksAllowManualGo() {
 }
 
 void TestNegativeAckStopsRetriesAndGo() {
-  for (auto error : {CommandId::ResponseConflict, CommandId::ResponseUnsupported,
-                     CommandId::ResponseInvalidPayload}) {
+  for (auto error :
+       {CommandId::ResponseConflict,
+        CommandId::ResponseUnsupported,
+        CommandId::ResponseInvalidPayload}) {
     auto& cue{NewCue(1)};
     TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
     TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
@@ -400,14 +402,73 @@ void TestEarlyGoStopsRemainingReceivers() {
   TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
   cue.Sent(1, kStart);
   cue.HandleReply({kPeer, 1, CommandId::ResponseOk, kStart});
-  TEST_ASSERT_FALSE(cue.Begin(kPair));
-  TEST_ASSERT_TRUE(cue.TakeGo({17, 1}));
+
+  // Replace a partially confirmed cue.
+  TEST_ASSERT_TRUE(cue.Begin(kPair));
+  TEST_ASSERT_FALSE(cue.TakeGo({17, 1}));
+  TEST_ASSERT_EQUAL_UINT32(0, cue.progress().ready);
+  TEST_ASSERT_EQUAL_UINT32(0, cue.attempts());
+
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
+  cue.Sent(2, kStart);
+  TEST_ASSERT_TRUE(cue.TakeGo({17, 2}));
   TEST_ASSERT_FALSE(cue.TryStartAttempt(kDeadline));
   TEST_ASSERT_EQUAL_UINT32(0, cue.progress().total);
+
   TEST_ASSERT_TRUE(cue.Begin(kPair));
   TEST_ASSERT_TRUE(cue.target() == kPeer);
   TEST_ASSERT_EQUAL_UINT32(0, cue.progress().ready);
-  TEST_ASSERT_EQUAL_UINT32(2, cue.prepare().key.cue_id);
+  TEST_ASSERT_EQUAL_UINT32(3, cue.prepare().key.cue_id);
+}
+
+void TestInvalidReplacementPreservesPreparingCue() {
+  auto& cue{NewCue(17)};
+  TEST_ASSERT_TRUE(cue.Begin(kPair));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
+  cue.Sent(1, kStart);
+  cue.HandleReply({kPeer, 1, CommandId::ResponseOk, kStart});
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
+  cue.Sent(2, kStart);
+
+  const auto key{cue.key()};
+
+  // Duplicate target makes the replacement invalid.
+  auto invalid{kPair};
+  invalid[1].address = kPeer;
+  TEST_ASSERT_FALSE(cue.Begin(invalid));
+
+  TEST_ASSERT_TRUE(cue.state() == CueState::Preparing);
+  TEST_ASSERT_TRUE(cue.key() == key);
+  TEST_ASSERT_EQUAL_UINT32(2, cue.attempts());
+  TEST_ASSERT_EQUAL_UINT32(2, cue.progress().total);
+  TEST_ASSERT_EQUAL_UINT32(1, cue.progress().ready);
+
+  // The outstanding ACK must still complete the original cue.
+  cue.HandleReply({kOther, 2, CommandId::ResponseOk, kBefore});
+  TEST_ASSERT_TRUE(cue.state() == CueState::Ready);
+  TEST_ASSERT_TRUE(cue.TakeGo(key));
+}
+
+void TestReplacementIgnoresLateAck() {
+  auto& cue{NewCue(17)};
+  TEST_ASSERT_TRUE(cue.Begin(kPeer, kUpdate));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
+  cue.Sent(1, kStart);
+
+  // Replace the cue while its ACK is still pending.
+  TEST_ASSERT_TRUE(cue.Begin(kPeer, kOff));
+  TEST_ASSERT_TRUE(cue.TryStartAttempt(kStart));
+  cue.Sent(2, kStart);
+
+  // Ignore the ACK belonging to the previous cue.
+  cue.HandleReply({kPeer, 1, CommandId::ResponseOk, kBefore});
+  TEST_ASSERT_TRUE(cue.state() == CueState::Preparing);
+  TEST_ASSERT_EQUAL_UINT32(0, cue.progress().ready);
+
+  // Only the current packet may complete the replacement.
+  cue.HandleReply({kPeer, 2, CommandId::ResponseOk, kBefore});
+  TEST_ASSERT_TRUE(cue.state() == CueState::Ready);
+  TEST_ASSERT_TRUE(cue.TakeGo({17, 2}));
 }
 
 void TestInvalidListPreservesReadyCue() {
@@ -514,6 +575,8 @@ int RunControllerCueTests() {
   RUN_TEST(TestAllReceiversUnconfirmed);
   RUN_TEST(TestConflictBlocksPartiallyPreparedCue);
   RUN_TEST(TestEarlyGoStopsRemainingReceivers);
+  RUN_TEST(TestInvalidReplacementPreservesPreparingCue);
+  RUN_TEST(TestReplacementIgnoresLateAck);
   RUN_TEST(TestInvalidListPreservesReadyCue);
   RUN_TEST(TestFullCueAndCapacityLimit);
   RUN_TEST(TestAllDeadlinesOverlapAtCapacity);

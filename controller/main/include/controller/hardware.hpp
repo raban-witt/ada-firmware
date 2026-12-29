@@ -39,23 +39,24 @@ class UsbSerial {
   static void Write(std::span<const std::uint8_t> reply);
 };
 
-struct ControllerPolicy {
-  using Radio = controller::Radio<EspNow>;
-  using Serial = UsbSerial;
-
-  [[nodiscard]] static timing::LocalTime Now() noexcept {
-    return timing::Now();
-  }
-};
-
 class UsbMidi {
  public:
   UsbMidi() = delete;
 
   [[nodiscard]] static esp_err_t Init() noexcept;
-  static void Wait() noexcept;
+  static void Wait(midi::WaitMode mode) noexcept;
   [[nodiscard]] static std::optional<midi::Packet> Read() noexcept;
   [[nodiscard]] static bool Write(const midi::Packet& packet) noexcept;
+};
+
+struct ControllerPolicy {
+  using Radio = controller::Radio<EspNow>;
+  using Serial = UsbSerial;
+  using Midi = UsbMidi;
+
+  [[nodiscard]] static timing::LocalTime Now() noexcept {
+    return timing::Now();
+  }
 };
 
 }  // namespace controller

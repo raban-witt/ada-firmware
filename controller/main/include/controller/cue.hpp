@@ -35,17 +35,26 @@ class Cue {
  public:
   explicit constexpr Cue(protocol::SessionId session) : key_{session, 0} {}
 
-  [[nodiscard]] CueState state() const noexcept { return state_; }
-
-  [[nodiscard]] protocol::CueKey key() const noexcept { return key_; }
-
-  [[nodiscard]] bool has_session_capacity() const noexcept {
-    return key_.session_id && key_.cue_id != std::numeric_limits<protocol::CueId>::max();
+  [[nodiscard]] CueState state() const noexcept {
+    return state_;
   }
 
-  [[nodiscard]] CueProgress progress() const noexcept { return progress_; }
+  [[nodiscard]] protocol::CueKey key() const noexcept {
+    return key_;
+  }
 
-  [[nodiscard]] unsigned attempts() const noexcept { return attempts_; }
+  [[nodiscard]] bool has_session_capacity() const noexcept {
+    return key_.session_id &&
+           key_.cue_id != std::numeric_limits<protocol::CueId>::max();
+  }
+
+  [[nodiscard]] CueProgress progress() const noexcept {
+    return progress_;
+  }
+
+  [[nodiscard]] unsigned attempts() const noexcept {
+    return attempts_;
+  }
 
   // First attempt of the cue to the final ACK, only for a complete success.
   [[nodiscard]] std::optional<timing::Duration> latency() const noexcept {
@@ -63,17 +72,16 @@ class Cue {
     return {key_, entries_[current_].update};
   }
 
-  [[nodiscard]] bool Begin(
-    espnow::MacAddress target, const light::Update& update
-  ) noexcept {
+  [[nodiscard]] bool
+  Begin(espnow::MacAddress target, const light::Update& update) noexcept {
     const CueEntry entry{target, update};
     return Begin(std::span{&entry, 1});
   }
 
   // Validate the entire cue before replacing a pending GO or consuming an ID.
   [[nodiscard]] bool Begin(std::span<const CueEntry> entries) noexcept {
-    if (state() == CueState::Preparing || !has_session_capacity() ||
-        entries.empty() || entries.size() > entries_.size()) {
+    if (!has_session_capacity() || entries.empty() ||
+        entries.size() > entries_.size()) {
       return false;
     }
     for (std::size_t i{}; i < entries.size(); ++i) {
@@ -162,7 +170,11 @@ class Cue {
     }
   }
 
-  void Fail() noexcept { state_ = CueState::Failed; }
+  void Fail() noexcept {
+    if (state_ == CueState::Preparing) {
+      state_ = CueState::Failed;
+    }
+  }
 
   void Cancel() noexcept {
     state_ = CueState::Idle;
