@@ -3,6 +3,7 @@ idf_component_register(
         "src/main.cpp"
         "src/hardware.cpp"
         "src/session.cpp"
+        "src/midi.cpp"
     PRIV_INCLUDE_DIRS "include"
     PRIV_REQUIRES
         esp_raii
