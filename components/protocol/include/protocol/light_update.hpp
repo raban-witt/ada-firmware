@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <utility>
+#include <variant>
 
 #include "animation/easing.hpp"
 #include "light/update.hpp"
@@ -27,9 +28,8 @@ using Operations = std::uint16_t;
 inline constexpr std::array<std::size_t, 4> kOperationLengths{0, 2, 7, 9};
 static_assert(kParameterOrder.size() <= 8);
 
-[[nodiscard]] constexpr Operation GetOperation(
-  Operations operations, std::size_t index
-) noexcept {
+[[nodiscard]] constexpr Operation
+GetOperation(Operations operations, std::size_t index) noexcept {
   return static_cast<Operation>((operations >> (2 * index)) & 3u);
 }
 
@@ -42,20 +42,32 @@ static_assert(kParameterOrder.size() <= 8);
     if (!light::Contains(update.mask(), parameter)) {
       continue;
     }
-    const auto& value{update.transition(parameter)};
+    const auto* value{
+      std::get_if<light::Transition>(&update.instruction(parameter))
+    };
+
+    // The current wire format only supports transitions.
+    if (!value) {
+      return 0;
+    }
+
     auto operation{Operation::Set};
-    if (value.duration != 0) {
-      operation = value.from ? Operation::FadeFromTo : Operation::FadeTo;
+
+    if (value->duration != 0) {
+      operation = value->from ? Operation::FadeFromTo : Operation::FadeTo;
     }
     operations |= std::to_underlying(operation) << (2 * i);
   }
   return operations;
 }
 
-[[nodiscard]] constexpr std::size_t UpdateLength(Operations operations) noexcept {
+[[nodiscard]] constexpr std::size_t UpdateLength(
+  Operations operations
+) noexcept {
   std::size_t length{sizeof(Operations)};
   for (std::size_t i{}; i < kParameterOrder.size(); ++i) {
-    length += kOperationLengths[std::to_underlying(GetOperation(operations, i))];
+    length +=
+      kOperationLengths[std::to_underlying(GetOperation(operations, i))];
   }
   return length;
 }
@@ -74,7 +86,8 @@ struct DecodedUpdate {
 
 // Return zero without writing if the update is empty or the buffer too small.
 [[nodiscard]] constexpr std::size_t EncodeLightUpdate(
-  std::span<std::uint8_t> bytes, const light::Update& update
+  std::span<std::uint8_t> bytes,
+  const light::Update& update
 ) noexcept {
   using detail::Operation;
   const auto operations{detail::EncodeOperations(update)};
@@ -89,7 +102,9 @@ struct DecodedUpdate {
     if (operation == Operation::Unchanged) {
       continue;
     }
-    const auto& value{update.transition(detail::kParameterOrder[i])};
+    const auto& value{std::get<light::Transition>(
+      update.instruction(detail::kParameterOrder[i])
+    )};
     if (operation == Operation::FadeFromTo) {
       WriteUint16LE(bytes, offset, *value.from);
       offset += 2;

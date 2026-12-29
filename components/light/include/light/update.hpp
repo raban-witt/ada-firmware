@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstdint>
 #include <optional>
+#include <variant>
 
 #include "animation/fade.hpp"
 #include "light/detail/parameter_descriptor.hpp"
@@ -21,8 +22,12 @@ struct Transition {
   constexpr bool operator==(const Transition&) const = default;
 };
 
-// Each write replaces the entire transition for the selected parameters.
-// An empty update leaves every running fade untouched.
+struct Hold {
+  constexpr bool operator==(const Hold&) const = default;
+};
+
+using Instruction = std::variant<Transition, Hold>;
+
 class Update {
  public:
   constexpr void Set(Parameter mask, const State& state) noexcept {
@@ -48,19 +53,31 @@ class Update {
     Assign(mask, &from, to, duration, easing);
   }
 
+  constexpr void Hold(Parameter mask) noexcept {
+    assert(IsValidMask(mask));
+
+    for (const auto& [parameter, _] : detail::kParameters) {
+      if (Contains(mask, parameter)) {
+        instructions_[IndexOf(parameter)] = light::Hold{};
+      }
+    }
+
+    mask_ = mask_ | mask;
+  }
+
   constexpr void Assign(Parameter parameter, const Transition& value) noexcept {
     assert(animation::IsValidEasing(value.easing));
 
     // A zero-duration fade has the same representation as Set.
-    transitions_[IndexOf(parameter)] =
+    instructions_[IndexOf(parameter)] =
       value.duration == 0 ? Transition{.to = value.to} : value;
     mask_ = mask_ | parameter;
   }
 
-  [[nodiscard]] constexpr const Transition& transition(
+  [[nodiscard]] constexpr const Instruction& instruction(
     Parameter parameter
   ) const noexcept {
-    return transitions_[IndexOf(parameter)];
+    return instructions_[IndexOf(parameter)];
   }
 
   constexpr bool operator==(const Update&) const = default;
@@ -84,17 +101,20 @@ class Update {
         continue;
       }
 
-      Assign(parameter, {
-        .duration = duration,
-        .from = from ? std::optional{from->*member} : std::nullopt,
-        .to = to.*member,
-        .easing = easing,
-      });
+      Assign(
+        parameter,
+        {
+          .duration = duration,
+          .from = from ? std::optional{from->*member} : std::nullopt,
+          .to = to.*member,
+          .easing = easing,
+        }
+      );
     }
   }
 
   Parameter mask_{Parameter::None};
-  std::array<Transition, detail::kParameters.size()> transitions_{};
+  std::array<Instruction, detail::kParameters.size()> instructions_{};
 };
 
 }  // namespace light

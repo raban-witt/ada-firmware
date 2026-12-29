@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <variant>
 
 #include <unity.h>
 
@@ -49,11 +50,14 @@ void TestPreparedFadeMatchesManualCommand() {
   const auto& update{cue.prepare().update};
   TEST_ASSERT_TRUE(update == updates::kFade);
   TEST_ASSERT_TRUE(update.mask() == light::Parameter::All);
-  const auto& red{update.transition(light::Parameter::Red)};
-  TEST_ASSERT_TRUE(red.from == 256);
-  TEST_ASSERT_TRUE(red.to == 0);
-  TEST_ASSERT_TRUE(red.duration == 500'000);
-  TEST_ASSERT_TRUE(red.easing == animation::Easing::Linear);
+  const auto* red{
+    std::get_if<light::Transition>(&update.instruction(light::Parameter::Red))
+  };
+  TEST_ASSERT_TRUE(red != nullptr);
+  TEST_ASSERT_TRUE(red->from == 256);
+  TEST_ASSERT_TRUE(red->to == 0);
+  TEST_ASSERT_TRUE(red->duration == 500'000);
+  TEST_ASSERT_TRUE(red->easing == animation::Easing::Linear);
 }
 
 void TestNewExecutionNewKey() {

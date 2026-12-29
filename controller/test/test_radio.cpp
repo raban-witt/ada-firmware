@@ -915,7 +915,10 @@ void TestDirectPayloadValidation() {
   constexpr std::array<std::uint8_t, 11> kDirect{2, 2, 3, 4, 5, 7, 0, 1, 0, 7, 0};
   const auto decoded{controller::DecodeDirect(kDirect)};
   TEST_ASSERT_TRUE(decoded && decoded->address == kOther);
-  TEST_ASSERT_TRUE(decoded->update.transition(light::Parameter::Red).to == 7);
+  const light::Instruction expected{light::Transition{.to = 7}};
+  TEST_ASSERT_TRUE(
+    decoded->update.instruction(light::Parameter::Red) == expected
+  );
   for (std::size_t n{}; n < kDirect.size(); ++n) {
     TEST_ASSERT_FALSE(controller::DecodeDirect(
       std::span{kDirect}.first(n)

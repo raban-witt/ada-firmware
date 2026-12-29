@@ -172,6 +172,35 @@ void TestCompactUpdateAllOperationCombinations() {
   }
 }
 
+void CheckRejectedWithoutWriting(const light::Update& update) {
+  Buffer bytes{};
+  bytes.fill(0xA5);
+  const auto before{bytes};
+  TEST_ASSERT_EQUAL_UINT32(0, protocol::EncodeLightUpdate(bytes, update));
+  TEST_ASSERT_TRUE(bytes == before);
+}
+
+void TestCompactUpdateRejectsHold() {
+  light::Update update;
+  update.Hold(Parameter::All);
+  CheckRejectedWithoutWriting(update);
+}
+
+void TestCompactUpdateRejectsMixedHold() {
+  // Brightness comes last, after encodable operations in wire order.
+  auto update{MixedUpdate()};
+  update.Hold(Parameter::Brightness);
+  CheckRejectedWithoutWriting(update);
+
+  // A later Set replaces Hold and makes the whole update encodable again.
+  update.Set(Parameter::Brightness, {.brightness = 42});
+  Buffer bytes{};
+  const auto size{protocol::EncodeLightUpdate(bytes, update)};
+  TEST_ASSERT_TRUE(size > 0 && size <= bytes.size());
+  const auto decoded{protocol::DecodeLightUpdate(std::span{bytes}.first(size))};
+  TEST_ASSERT_TRUE(decoded && decoded->update == update);
+}
+
 }  // namespace
 
 int RunLightUpdateTests() {
@@ -186,6 +215,9 @@ int RunLightUpdateTests() {
   RUN_TEST(TestCompactUpdateRejectsInvalidFades);
   RUN_TEST(TestCompactUpdateReadsOnePrefix);
   RUN_TEST(TestCompactUpdateAllOperationCombinations);
+
+  RUN_TEST(TestCompactUpdateRejectsHold);
+  RUN_TEST(TestCompactUpdateRejectsMixedHold);
 
   return UNITY_END();
 }

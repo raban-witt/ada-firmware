@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <ranges>
+#include <variant>
 
 #include "animation/fade.hpp"
 #include "light/detail/parameter_descriptor.hpp"
@@ -49,10 +50,8 @@ class Engine {
     Apply(update, now);
   }
 
-  constexpr void Apply(
-    const Update& update,
-    animation::Timestamp now
-  ) noexcept {
+  constexpr void
+  Apply(const Update& update, animation::Timestamp now) noexcept {
     animation::EasingCache cache{};
 
     for (auto&& [fade, descriptor] :
@@ -61,7 +60,16 @@ class Engine {
         continue;
       }
 
-      const auto& transition{update.transition(descriptor.parameter)};
+      const auto& instruction{update.instruction(descriptor.parameter)};
+
+      if (std::holds_alternative<Hold>(instruction)) {
+        fade = animation::Fade{.to = fade.ValueAt(now, cache)};
+
+        continue;
+      }
+
+      const auto& transition{std::get<Transition>(instruction)};
+
       if (transition.duration == 0) {
         fade = animation::Fade{.to = transition.to};
         continue;
