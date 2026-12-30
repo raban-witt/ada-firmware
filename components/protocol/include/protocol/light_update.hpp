@@ -9,6 +9,7 @@
 #include <variant>
 
 #include "animation/easing.hpp"
+#include "control/instruction.hpp"
 #include "light/update.hpp"
 #include "protocol/detail/parameter_order.hpp"
 #include "protocol/header.hpp"
@@ -43,7 +44,7 @@ GetOperation(Operations operations, std::size_t index) noexcept {
       continue;
     }
     const auto* value{
-      std::get_if<light::Transition>(&update.instruction(parameter))
+      std::get_if<control::Transition>(&update.instruction(parameter))
     };
 
     // The current wire format only supports transitions.
@@ -102,7 +103,7 @@ struct DecodedUpdate {
     if (operation == Operation::Unchanged) {
       continue;
     }
-    const auto& value{std::get<light::Transition>(
+    const auto& value{std::get<control::Transition>(
       update.instruction(detail::kParameterOrder[i])
     )};
     if (operation == Operation::FadeFromTo) {
@@ -141,7 +142,7 @@ struct DecodedUpdate {
     if (operation == Operation::Unchanged) {
       continue;
     }
-    light::Transition value{};
+    control::Transition value{};
     if (operation == Operation::FadeFromTo) {
       value.from = ReadUint16LE(bytes, offset);
       offset += 2;

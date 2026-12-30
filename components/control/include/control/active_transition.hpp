@@ -6,9 +6,9 @@
 #include "animation/easing_cache.hpp"
 #include "animation/interpolation.hpp"
 #include "animation/timeline.hpp"
-#include "light/value_source.hpp"
+#include "control/value_source.hpp"
 
-namespace light {
+namespace control {
 
 struct ActiveTransition {
   animation::Timeline timeline{};
@@ -46,4 +46,4 @@ struct ActiveTransition {
   }
 };
 
-}  // namespace light
+}  // namespace control

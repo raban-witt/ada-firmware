@@ -8,12 +8,12 @@
 #include "animation/easing.hpp"
 #include "animation/easing_cache.hpp"
 #include "animation/timeline.hpp"
-#include "light/active_transition.hpp"
-#include "light/live_mapping.hpp"
-#include "light/update.hpp"
-#include "light/value_source.hpp"
+#include "control/active_transition.hpp"
+#include "control/instruction.hpp"
+#include "control/live_mapping.hpp"
+#include "control/value_source.hpp"
 
-namespace light {
+namespace control {
 
 class ParameterState {
  public:
@@ -147,4 +147,4 @@ class ParameterState {
   std::optional<SignalId> waiting_for_{};
 };
 
-}  // namespace light
+}  // namespace control

@@ -2,18 +2,19 @@
 
 #include "animation/easing_cache.hpp"
 #include "animation/timeline.hpp"
-#include "light/parameter_state.hpp"
-#include "light/signal_store.hpp"
-#include "light/update.hpp"
+#include "control/instruction.hpp"
+#include "control/live_mapping.hpp"
+#include "control/parameter_state.hpp"
+#include "control/signal_store.hpp"
 #include "tests.hpp"
 
 namespace tests {
 namespace {
 
-using light::Hold;
-using light::LiveTransition;
-using light::SignalId;
-using light::Transition;
+using control::Hold;
+using control::LiveTransition;
+using control::SignalId;
+using control::Transition;
 
 constexpr LiveTransition Live(SignalId id, animation::Duration duration = 0) {
   return {
@@ -23,15 +24,15 @@ constexpr LiveTransition Live(SignalId id, animation::Duration duration = 0) {
 }
 
 struct Fixture {
-  light::ParameterState parameter{};
-  light::SignalStore signals{};
+  control::ParameterState parameter{};
+  control::SignalStore signals{};
   animation::EasingCache cache{};
 
-  void Apply(const light::Instruction& instruction, animation::Timestamp now) {
+  void Apply(const control::Instruction& instruction, animation::Timestamp now) {
     parameter.Apply(instruction, now, signals, cache);
   }
 
-  void Signal(SignalId id, light::SignalValue value, animation::Timestamp now) {
+  void Signal(SignalId id, control::SignalValue value, animation::Timestamp now) {
     if (signals.Set(id, value)) {
       parameter.OnSignal(id, now);
     }

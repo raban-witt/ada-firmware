@@ -25,6 +25,7 @@ target_include_directories(ada_tests PRIVATE
     "${ADA_COMPONENTS_DIR}/timing/include"
     "${ADA_COMPONENTS_DIR}/espnow/include"
     "${ADA_COMPONENTS_DIR}/animation/include"
+    "${ADA_COMPONENTS_DIR}/control/include"
     "${ADA_COMPONENTS_DIR}/light/include"
     "${ADA_COMPONENTS_DIR}/protocol/include"
     "${ADA_COMPONENTS_DIR}/groups/include"

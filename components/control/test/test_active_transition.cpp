@@ -5,9 +5,9 @@
 #include "animation/easing.hpp"
 #include "animation/easing_cache.hpp"
 #include "animation/timeline.hpp"
-#include "light/active_transition.hpp"
-#include "light/live_mapping.hpp"
-#include "light/value_source.hpp"
+#include "control/active_transition.hpp"
+#include "control/live_mapping.hpp"
+#include "control/value_source.hpp"
 #include "tests.hpp"
 
 namespace tests {
@@ -16,11 +16,11 @@ namespace {
 using animation::Easing;
 using animation::EasingCache;
 using animation::ResolveEasing;
-using light::ActiveTransition;
-using light::LiveMapping;
-using light::SignalId;
-using light::SignalValue;
-using light::ValueSource;
+using control::ActiveTransition;
+using control::LiveMapping;
+using control::SignalId;
+using control::SignalValue;
+using control::ValueSource;
 
 constexpr animation::Timeline kTimeline{.start = 100, .duration = 200};
 constexpr ValueSource kFrom{

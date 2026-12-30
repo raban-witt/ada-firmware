@@ -5,6 +5,8 @@
 
 #include <unity.h>
 
+#include "control/instruction.hpp"
+#include "control/live_mapping.hpp"
 #include "light/engine.hpp"
 #include "light/update.hpp"
 #include "tests.hpp"
@@ -25,9 +27,9 @@ constexpr animation::Duration kSecond{1'000'000};
 
 void CheckSet(const Update& update, Parameter parameter, std::uint16_t value) {
   TEST_ASSERT_TRUE(light::Contains(update.mask(), parameter));
-  const light::Transition expected{.to = value};
+  const control::Transition expected{.to = value};
   TEST_ASSERT_TRUE(
-    update.instruction(parameter) == light::Instruction{expected}
+    update.instruction(parameter) == control::Instruction{expected}
   );
 }
 
@@ -45,7 +47,7 @@ void TestGetByParameter() {
 
 void TestAssignReplacesOneTransition() {
   Update update;
-  const light::Transition fade{
+  const control::Transition fade{
     .duration = kSecond,
     .from = 0,
     .to = 8000,
@@ -54,16 +56,16 @@ void TestAssignReplacesOneTransition() {
   update.Assign(Parameter::Red, fade);
   update.Assign(Parameter::Brightness, fade);
   update.Assign(
-    Parameter::Red, light::Transition{.duration = 0, .from = 15, .to = 42}
+    Parameter::Red, control::Transition{.duration = 0, .from = 15, .to = 42}
   );
 
-  const light::Transition immediate{.to = 42};
+  const control::Transition immediate{.to = 42};
   TEST_ASSERT_TRUE(update.mask() == (Parameter::Red | Parameter::Brightness));
   TEST_ASSERT_TRUE(
-    update.instruction(Parameter::Red) == light::Instruction{immediate}
+    update.instruction(Parameter::Red) == control::Instruction{immediate}
   );
   TEST_ASSERT_TRUE(
-    update.instruction(Parameter::Brightness) == light::Instruction{fade}
+    update.instruction(Parameter::Brightness) == control::Instruction{fade}
   );
   Engine engine;
   engine.Apply(update, kStart);
@@ -195,11 +197,11 @@ void TestToSamplesRunningFadeAtApplyTime() {
 void TestInstructionContainsTransition() {
   Update update;
   update.To(Parameter::Red, {.red = 8000}, kSecond, Easing::QuadIn);
-  const light::Transition expected{
+  const control::Transition expected{
     .duration = kSecond, .to = 8000, .easing = Easing::QuadIn
   };
   TEST_ASSERT_TRUE(
-    update.instruction(Parameter::Red) == light::Instruction{expected}
+    update.instruction(Parameter::Red) == control::Instruction{expected}
   );
 }
 
@@ -209,7 +211,7 @@ void TestInstructionContainsHold() {
   TEST_ASSERT_TRUE(update.mask() == (Parameter::Red | Parameter::Brightness));
   for (const auto parameter : {Parameter::Red, Parameter::Brightness}) {
     TEST_ASSERT_TRUE(
-    std::holds_alternative<light::Hold>(update.instruction(parameter))
+    std::holds_alternative<control::Hold>(update.instruction(parameter))
   );
   }
 }
@@ -220,10 +222,10 @@ void TestHoldReplacesTransition() {
   update.Hold(Parameter::Green);
   TEST_ASSERT_TRUE(update.mask() == Parameter::Rgb);
   TEST_ASSERT_TRUE(
-    std::holds_alternative<light::Hold>(update.instruction(Parameter::Green))
+    std::holds_alternative<control::Hold>(update.instruction(Parameter::Green))
   );
   TEST_ASSERT_TRUE(
-    std::holds_alternative<light::Transition>(update.instruction(Parameter::Red))
+    std::holds_alternative<control::Transition>(update.instruction(Parameter::Red))
   );
 }
 
@@ -234,7 +236,7 @@ void TestTransitionReplacesHold() {
   TEST_ASSERT_TRUE(update.mask() == Parameter::All);
   CheckSet(update, Parameter::Blue, 42);
   TEST_ASSERT_TRUE(
-    std::holds_alternative<light::Hold>(update.instruction(Parameter::Red))
+    std::holds_alternative<control::Hold>(update.instruction(Parameter::Red))
   );
 }
 
@@ -321,13 +323,13 @@ void TestToStartsFromHeldValue() {
 }
 
 void TestImmediateLiveNormalizesOnlyTransitionEasing() {
-  const light::LiveMapping mapping{
+  const control::LiveMapping mapping{
     .signal_id = 7, .from = 8000, .to = 1000, .easing = Easing::QuadIn
   };
   Update update;
   update.Live(Parameter::Rgb, mapping, 0, Easing::QuadOut);
 
-  const light::Instruction expected{light::LiveTransition{.mapping = mapping}};
+  const control::Instruction expected{control::LiveTransition{.mapping = mapping}};
   TEST_ASSERT_TRUE(update.mask() == Parameter::Rgb);
   for (const auto p : {Parameter::Red, Parameter::Green, Parameter::Blue}) {
     TEST_ASSERT_TRUE(update.instruction(p) == expected);
@@ -335,12 +337,12 @@ void TestImmediateLiveNormalizesOnlyTransitionEasing() {
 }
 
 void TestLiveRetainsDurationAndIndependentEasings() {
-  const light::LiveMapping mapping{
+  const control::LiveMapping mapping{
     .signal_id = 2, .to = 5000, .easing = Easing::QuadIn
   };
   Update update;
   update.Live(Parameter::Brightness, mapping, kSecond, Easing::CubicIn);
-  const light::Instruction expected{light::LiveTransition{
+  const control::Instruction expected{control::LiveTransition{
     .mapping = mapping, .duration = kSecond, .easing = Easing::CubicIn
   }};
   TEST_ASSERT_TRUE(update.instruction(Parameter::Brightness) == expected);
@@ -348,17 +350,17 @@ void TestLiveRetainsDurationAndIndependentEasings() {
 
 void TestAssignMaskAndPartialReplacement() {
   Update update;
-  update.Assign(Parameter::Rgb, light::Transition{.from = 5, .to = 42});
+  update.Assign(Parameter::Rgb, control::Transition{.from = 5, .to = 42});
   CheckSet(update, Parameter::Red, 42);
   CheckSet(update, Parameter::Green, 42);
   update.Hold(Parameter::Rgb);
   update.Live(Parameter::Red | Parameter::Blue, {.signal_id = 2, .to = 5000});
   update.Set(Parameter::Blue, {.blue = 100});
   TEST_ASSERT_TRUE(update.mask() == Parameter::Rgb);
-  TEST_ASSERT_TRUE(std::holds_alternative<light::LiveTransition>(
+  TEST_ASSERT_TRUE(std::holds_alternative<control::LiveTransition>(
     update.instruction(Parameter::Red)
   ));
-  TEST_ASSERT_TRUE(std::holds_alternative<light::Hold>(
+  TEST_ASSERT_TRUE(std::holds_alternative<control::Hold>(
     update.instruction(Parameter::Green)
   ));
   CheckSet(update, Parameter::Blue, 100);

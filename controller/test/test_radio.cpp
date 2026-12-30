@@ -11,6 +11,7 @@
 
 #include <unity.h>
 
+#include "control/instruction.hpp"
 #include "controller/application.hpp"
 #include "controller/mapping.hpp"
 #include "controller/midi.hpp"
@@ -915,7 +916,7 @@ void TestDirectPayloadValidation() {
   constexpr std::array<std::uint8_t, 11> kDirect{2, 2, 3, 4, 5, 7, 0, 1, 0, 7, 0};
   const auto decoded{controller::DecodeDirect(kDirect)};
   TEST_ASSERT_TRUE(decoded && decoded->address == kOther);
-  const light::Instruction expected{light::Transition{.to = 7}};
+  const control::Instruction expected{control::Transition{.to = 7}};
   TEST_ASSERT_TRUE(
     decoded->update.instruction(light::Parameter::Red) == expected
   );

@@ -7,6 +7,7 @@
 
 #include <unity.h>
 
+#include "control/instruction.hpp"
 #include "controller/cue.hpp"
 #include "controller/preparation.hpp"
 #include "espnow/types.hpp"
@@ -51,7 +52,7 @@ void TestPreparedFadeMatchesManualCommand() {
   TEST_ASSERT_TRUE(update == updates::kFade);
   TEST_ASSERT_TRUE(update.mask() == light::Parameter::All);
   const auto* red{
-    std::get_if<light::Transition>(&update.instruction(light::Parameter::Red))
+    std::get_if<control::Transition>(&update.instruction(light::Parameter::Red))
   };
   TEST_ASSERT_TRUE(red != nullptr);
   TEST_ASSERT_TRUE(red->from == 256);

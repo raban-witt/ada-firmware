@@ -6,9 +6,9 @@
 #include <limits>
 #include <optional>
 
-#include "light/live_mapping.hpp"
+#include "control/live_mapping.hpp"
 
-namespace light {
+namespace control {
 
 class SignalStore {
  public:
@@ -39,4 +39,4 @@ class SignalStore {
   std::bitset<kCapacity> valid_{};
 };
 
-}  // namespace light
+}  // namespace control

@@ -1,4 +1,4 @@
-#include "light/signal_store.hpp"
+#include "control/signal_store.hpp"
 
 #include <cstddef>
 #include <limits>
@@ -6,20 +6,20 @@
 #include <unity.h>
 
 #include "animation/easing_cache.hpp"
-#include "light/live_mapping.hpp"
-#include "light/value_source.hpp"
+#include "control/live_mapping.hpp"
+#include "control/value_source.hpp"
 #include "tests.hpp"
 
 namespace tests {
 namespace {
 
-using light::SignalId;
-using light::SignalStore;
-using light::SignalValue;
+using control::SignalId;
+using control::SignalStore;
+using control::SignalValue;
 
 constexpr auto kLastId{std::numeric_limits<SignalId>::max()};
 
-static_assert(light::SignalLookup<SignalStore>);
+static_assert(control::SignalLookup<SignalStore>);
 static_assert([] {
   SignalStore signals{};
   return signals.Set(kLastId, 0) && signals(kLastId) == 0 &&
@@ -38,8 +38,8 @@ void TestLatestSignalValueIncludesZero() {
   TEST_ASSERT_TRUE(signals.Set(7, 0));
   TEST_ASSERT_TRUE(signals(7) == 0);
   TEST_ASSERT_FALSE(signals.Set(7, 0));
-  TEST_ASSERT_FALSE(signals.Set(7, light::kMaxSignalValue));
-  TEST_ASSERT_TRUE(signals(7) == light::kMaxSignalValue);
+  TEST_ASSERT_FALSE(signals.Set(7, control::kMaxSignalValue));
+  TEST_ASSERT_TRUE(signals(7) == control::kMaxSignalValue);
   TEST_ASSERT_FALSE(signals.Set(7, 0));
   TEST_ASSERT_TRUE(signals(7) == 0);
 }
@@ -70,7 +70,7 @@ void TestSignalStoresAreIndependent() {
 void TestValueSourceReadsCurrentSignal() {
   SignalStore signals{};
   animation::EasingCache cache{};
-  const light::ValueSource source{light::LiveMapping{
+  const control::ValueSource source{control::LiveMapping{
     .signal_id = 7, .input_max = 100, .from = 2000, .to = 10000
   }};
 

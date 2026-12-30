@@ -4,18 +4,18 @@
 
 #include "animation/easing.hpp"
 #include "animation/easing_cache.hpp"
-#include "light/live_mapping.hpp"
-#include "light/value_source.hpp"
+#include "control/live_mapping.hpp"
+#include "control/value_source.hpp"
 #include "tests.hpp"
 
 namespace tests {
 namespace {
 
 using animation::EasingCache;
-using light::LiveMapping;
-using light::SignalId;
-using light::SignalValue;
-using light::ValueSource;
+using control::LiveMapping;
+using control::SignalId;
+using control::SignalValue;
+using control::ValueSource;
 
 constexpr LiveMapping kMapping{
   .signal_id = 7,

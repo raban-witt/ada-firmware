@@ -4,6 +4,7 @@
 
 #include <unity.h>
 
+#include "control/instruction.hpp"
 #include "protocol/light_update.hpp"
 #include "tests.hpp"
 
@@ -152,7 +153,7 @@ void TestCompactUpdateAllOperationCombinations() {
       if (op == 0) {
         continue;
       }
-      light::Transition value{};
+      control::Transition value{};
       value.to = static_cast<std::uint16_t>(i + 1);
       size += 2;
       if (op >= 2) {

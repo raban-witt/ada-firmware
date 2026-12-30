@@ -9,7 +9,7 @@
 #include "animation/easing_cache.hpp"
 #include "animation/interpolation.hpp"
 
-namespace light {
+namespace control {
 
 using SignalId = std::uint8_t;
 using SignalValue = std::uint16_t;
@@ -52,4 +52,4 @@ struct LiveMapping {
   }
 };
 
-}  // namespace light
+}  // namespace control

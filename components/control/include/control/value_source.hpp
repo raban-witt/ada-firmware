@@ -7,9 +7,9 @@
 #include <variant>
 
 #include "animation/easing_cache.hpp"
-#include "light/live_mapping.hpp"
+#include "control/live_mapping.hpp"
 
-namespace light {
+namespace control {
 
 template <typename T>
 concept SignalLookup = requires(const T& lookup, const SignalId id) {
@@ -51,4 +51,4 @@ class ValueSource {
   std::variant<std::uint16_t, LiveMapping> source_{};
 };
 
-}  // namespace light
+}  // namespace control

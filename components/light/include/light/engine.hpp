@@ -7,10 +7,11 @@
 #include "animation/easing.hpp"
 #include "animation/easing_cache.hpp"
 #include "animation/timeline.hpp"
+#include "control/live_mapping.hpp"
+#include "control/parameter_state.hpp"
+#include "control/signal_store.hpp"
 #include "light/detail/parameter_descriptor.hpp"
 #include "light/parameter.hpp"
-#include "light/parameter_state.hpp"
-#include "light/signal_store.hpp"
 #include "light/state.hpp"
 #include "light/update.hpp"
 
@@ -69,8 +70,11 @@ class Engine {
     }
   }
 
-  constexpr void
-  SetSignal(SignalId id, SignalValue value, animation::Timestamp now) noexcept {
+  constexpr void SetSignal(
+    control::SignalId id,
+    control::SignalValue value,
+    animation::Timestamp now
+  ) noexcept {
     if (!signals_.Set(id, value)) {
       return;
     }
@@ -103,8 +107,8 @@ class Engine {
   }
 
  private:
-  SignalStore signals_{};
-  std::array<ParameterState, detail::kParameters.size()> parameters_{};
+  control::SignalStore signals_{};
+  std::array<control::ParameterState, detail::kParameters.size()> parameters_{};
 };
 
 }  // namespace light

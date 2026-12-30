@@ -6,15 +6,15 @@
 
 #include "animation/easing.hpp"
 #include "animation/easing_cache.hpp"
-#include "light/live_mapping.hpp"
+#include "control/live_mapping.hpp"
 #include "tests.hpp"
 
 namespace tests {
 namespace {
 
 using animation::Easing;
-using light::LiveMapping;
-using light::kMaxSignalValue;
+using control::LiveMapping;
+using control::kMaxSignalValue;
 
 static_assert(std::is_trivially_copyable_v<LiveMapping>);
 
