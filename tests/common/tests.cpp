@@ -10,10 +10,12 @@ namespace tests {
 
 int RunAll() {
   int failures{RunEasingTests()};
+  failures += RunEasingCacheTests();
   failures += RunInterpolationTests();
   failures += RunFadeTests();
   failures += RunParameterTests();
   failures += RunUpdateTests();
+  failures += RunLiveMappingTests();
   failures += RunEngineTests();
   failures += RunSerializationTests();
   failures += RunHeaderTests();

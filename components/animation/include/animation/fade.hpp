@@ -3,19 +3,13 @@
 #include <cstdint>
 
 #include "animation/easing.hpp"
+#include "animation/easing_cache.hpp"
 #include "animation/interpolation.hpp"
 
 namespace animation {
 
 using Timestamp = std::int64_t;
 using Duration = std::uint32_t;
-
-struct EasingCache {
-  std::uint64_t elapsed{};
-  Duration duration{};
-  EasingFunction easing{};
-  float factor{};
-};
 
 struct Fade {
   Timestamp start{};
@@ -52,21 +46,11 @@ struct Fade {
       return to;
     }
 
-    if (cache.elapsed != elapsed || cache.duration != duration ||
-        cache.easing != easing) {
-      const float progress{
-        static_cast<float>(elapsed) / static_cast<float>(duration)
-      };
+    const auto factor{
+      cache.Evaluate(static_cast<std::uint32_t>(elapsed), duration, easing)
+    };
 
-      cache = EasingCache{
-        .elapsed = elapsed,
-        .duration = duration,
-        .easing = easing,
-        .factor = easing(progress),
-      };
-    }
-
-    return Interpolate(from, to, cache.factor);
+    return Interpolate(from, to, factor);
   }
 
  private:
