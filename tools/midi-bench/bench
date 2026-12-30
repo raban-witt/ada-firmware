@@ -1,0 +1,69 @@
+#!/bin/bash
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+cd "$root"
+build="$here/build"
+mkdir -p "$build"
+work="$build/work"
+
+compile_mac() {
+  if [[ ! -x "$build/mac" || "$here/mac.cpp" -nt "$build/mac" ||
+        "$here/wire.hpp" -nt "$build/mac" || "$here/summary.hpp" -nt "$build/mac" ]]; then
+    xcrun clang++ -std=c++17 -Wall -Wextra -fblocks -O2 -mmacosx-version-min=11.0 \
+      "$here/mac.cpp" -framework CoreMIDI -framework CoreFoundation -o "$build/mac"
+  fi
+}
+stage() {
+  for f in controller/main/src/{main,midi}.cpp controller/main/include/controller/{hardware,midi}.hpp \
+           controller/{sdkconfig,sdkconfig.defaults,CMakeLists.txt} controller/main/{idf_component.yml,CMakeLists.txt}; do
+    test -f "$f" || { echo "Fehlt: $f (P7.0d.5 und make controller erforderlich)" >&2; exit 1; }
+  done
+  grep -qx 'CONFIG_IDF_TARGET="esp32s3"' controller/sdkconfig || { echo "S3 mit TinyUSB MIDI Count 1 erforderlich."; exit 1; }
+  grep -qx 'CONFIG_TINYUSB_MIDI_COUNT=1' controller/sdkconfig || { echo "S3 mit TinyUSB MIDI Count 1 erforderlich."; exit 1; }
+  # Fresh project copy. Do not copy native build caches or modify the original.
+  mkdir -p "$work"
+  work=$(mktemp -d "$work/ada.XXXXXXXX")
+  mkdir -p "$work/controller"
+  cp -R components cmake "$work/"
+  cp -R controller/main controller/sdkconfig controller/sdkconfig.defaults controller/CMakeLists.txt "$work/controller/"
+  if [[ -f controller/dependencies.lock ]]; then cp controller/dependencies.lock "$work/controller/"; fi
+  if [[ -d controller/managed_components ]]; then cp -R controller/managed_components "$work/controller/"; fi
+  cp "$here/main.cpp" "$here/wire.hpp" "$work/controller/main/src/"
+  # Add the timer dependency to the staged main component only.
+  local cm="$work/controller/main/CMakeLists.txt"
+  if ! grep -qw esp_timer "$cm"; then
+    grep -qw PRIV_REQUIRES "$cm" || { echo "PRIV_REQUIRES fehlt in $cm"; exit 1; }
+    sed "s/PRIV_REQUIRES/PRIV_REQUIRES esp_timer /" "$cm" > "$cm.tmp"
+    mv "$cm.tmp" "$cm"
+  fi
+  (cd "$work" && idf.py -C controller -D IDF_TARGET=esp32s3 build)
+}
+case "${1:-}" in
+  test)
+    c++ -std=c++17 -Wall -Wextra -Werror "$here/test.cpp" -o "$build/test"
+    "$build/test"
+    if [[ $(uname) == Darwin ]]; then compile_mac; fi ;;
+  build|flash)
+    compile_mac
+    stage
+    if [[ $1 == flash ]]; then
+      make -f "$here/flash.mk" ADA_BENCH_PROJECT="$work/controller" ada-bench-flash
+    fi ;;
+  restore) make flash-controller ;;
+  list|learn1|learn2|A|B|C128|C256|C512)
+    compile_mac
+    mkdir -p "$build/results"
+    cd "$build/results"
+    echo "Ergebnisse: $PWD"
+    exec "$build/mac" "$@" ;;
+  report)
+    c++ -std=c++17 -Wall -Wextra -O2 "$here/report.cpp" -o "$build/report"
+    shift
+    if [[ $# == 0 ]]; then
+      set -- "$build"/results/*.csv
+      [[ -f $1 ]] || { echo "Noch keine Messungen."; exit 1; }
+    fi
+    exec "$build/report" "$@" ;;
+  *) echo "bench test | build | flash | list | learn1 | learn2 | A|B|C128|C256|C512 [N] | report [CSV...] | restore"; exit 1 ;;
+esac
