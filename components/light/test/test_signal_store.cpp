@@ -22,8 +22,8 @@ constexpr auto kLastId{std::numeric_limits<SignalId>::max()};
 static_assert(light::SignalLookup<SignalStore>);
 static_assert([] {
   SignalStore signals{};
-  signals.Set(kLastId, 0);
-  return signals(kLastId) == 0 && !signals(0).has_value();
+  return signals.Set(kLastId, 0) && signals(kLastId) == 0 &&
+         !signals(0).has_value();
 }());
 
 void TestSignalsInitiallyMissing() {
@@ -35,11 +35,12 @@ void TestSignalsInitiallyMissing() {
 
 void TestLatestSignalValueIncludesZero() {
   SignalStore signals{};
-  signals.Set(7, 0);
+  TEST_ASSERT_TRUE(signals.Set(7, 0));
   TEST_ASSERT_TRUE(signals(7) == 0);
-  signals.Set(7, light::kMaxSignalValue);
+  TEST_ASSERT_FALSE(signals.Set(7, 0));
+  TEST_ASSERT_FALSE(signals.Set(7, light::kMaxSignalValue));
   TEST_ASSERT_TRUE(signals(7) == light::kMaxSignalValue);
-  signals.Set(7, 0);
+  TEST_ASSERT_FALSE(signals.Set(7, 0));
   TEST_ASSERT_TRUE(signals(7) == 0);
 }
 
@@ -48,7 +49,7 @@ void TestSignalIdsAreIndependent() {
   for (std::size_t i{}; i <= kLastId; ++i) {
     const auto id{static_cast<SignalId>(i)};
     TEST_ASSERT_FALSE(signals(id).has_value());
-    signals.Set(id, static_cast<SignalValue>(i + 1));
+    TEST_ASSERT_TRUE(signals.Set(id, static_cast<SignalValue>(i + 1)));
   }
 
   for (std::size_t i{}; i <= kLastId; ++i) {
@@ -59,9 +60,9 @@ void TestSignalIdsAreIndependent() {
 void TestSignalStoresAreIndependent() {
   SignalStore first{};
   SignalStore second{};
-  first.Set(kLastId, 123);
+  TEST_ASSERT_TRUE(first.Set(kLastId, 123));
   TEST_ASSERT_FALSE(second(kLastId).has_value());
-  second.Set(kLastId, 456);
+  TEST_ASSERT_TRUE(second.Set(kLastId, 456));
   TEST_ASSERT_TRUE(first(kLastId) == 123);
   TEST_ASSERT_TRUE(second(kLastId) == 456);
 }
@@ -73,11 +74,11 @@ void TestValueSourceReadsCurrentSignal() {
     .signal_id = 7, .input_max = 100, .from = 2000, .to = 10000
   }};
 
-  signals.Set(6, 100);
+  TEST_ASSERT_TRUE(signals.Set(6, 100));
   TEST_ASSERT_FALSE(source.ValueAt(signals, cache).has_value());
-  signals.Set(7, 0);
+  TEST_ASSERT_TRUE(signals.Set(7, 0));
   TEST_ASSERT_TRUE(source.ValueAt(signals, cache) == 2000);
-  signals.Set(7, 50);
+  TEST_ASSERT_FALSE(signals.Set(7, 50));
   TEST_ASSERT_TRUE(source.ValueAt(signals, cache) == 6000);
 }
 

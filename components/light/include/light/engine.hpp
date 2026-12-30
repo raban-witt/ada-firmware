@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <array>
 #include <ranges>
-#include <variant>
 
-#include "animation/fade.hpp"
+#include "animation/easing.hpp"
+#include "animation/easing_cache.hpp"
+#include "animation/timeline.hpp"
 #include "light/detail/parameter_descriptor.hpp"
 #include "light/parameter.hpp"
+#include "light/parameter_state.hpp"
+#include "light/signal_store.hpp"
 #include "light/state.hpp"
 #include "light/update.hpp"
 
@@ -54,36 +57,26 @@ class Engine {
   Apply(const Update& update, animation::Timestamp now) noexcept {
     animation::EasingCache cache{};
 
-    for (auto&& [fade, descriptor] :
-         std::views::zip(fades_, detail::kParameters)) {
+    for (auto&& [parameter, descriptor] :
+         std::views::zip(parameters_, detail::kParameters)) {
       if (!Contains(update.mask(), descriptor.parameter)) {
         continue;
       }
 
       const auto& instruction{update.instruction(descriptor.parameter)};
 
-      if (std::holds_alternative<Hold>(instruction)) {
-        fade = animation::Fade{.to = fade.ValueAt(now, cache)};
+      parameter.Apply(instruction, now, signals_, cache);
+    }
+  }
 
-        continue;
-      }
+  constexpr void
+  SetSignal(SignalId id, SignalValue value, animation::Timestamp now) noexcept {
+    if (!signals_.Set(id, value)) {
+      return;
+    }
 
-      const auto& transition{std::get<Transition>(instruction)};
-
-      if (transition.duration == 0) {
-        fade = animation::Fade{.to = transition.to};
-        continue;
-      }
-
-      // Sample the current value at apply time for To().
-      fade = animation::Fade{
-        .timeline =
-          {.start = now,
-           .duration = transition.duration,
-           .easing = animation::ResolveEasing(transition.easing)},
-        .from = transition.from ? *transition.from : fade.ValueAt(now, cache),
-        .to = transition.to,
-      };
+    for (auto& parameter : parameters_) {
+      parameter.OnSignal(id, now);
     }
   }
 
@@ -93,9 +86,9 @@ class Engine {
     State state{};
     animation::EasingCache cache{};
 
-    for (auto&& [fade, descriptor] :
-         std::views::zip(fades_, detail::kParameters)) {
-      state.*descriptor.member = fade.ValueAt(now, cache);
+    for (auto&& [parameter, descriptor] :
+         std::views::zip(parameters_, detail::kParameters)) {
+      state.*descriptor.member = parameter.ValueAt(now, signals_, cache);
     }
 
     return state;
@@ -104,13 +97,14 @@ class Engine {
   [[nodiscard]] constexpr bool IsAnimating(
     animation::Timestamp now
   ) const noexcept {
-    return std::ranges::any_of(fades_, [now](const auto& fade) {
-      return !fade.timeline.IsFinished(now);
+    return std::ranges::any_of(parameters_, [now](const auto& parameter) {
+      return parameter.IsAnimating(now);
     });
   }
 
  private:
-  std::array<animation::Fade, detail::kParameters.size()> fades_{};
+  SignalStore signals_{};
+  std::array<ParameterState, detail::kParameters.size()> parameters_{};
 };
 
 }  // namespace light

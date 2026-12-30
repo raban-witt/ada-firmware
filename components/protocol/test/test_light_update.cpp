@@ -34,15 +34,21 @@ constexpr std::array<std::uint8_t, 20> kMixed{
   42, 0, 0xF4, 1, 0, 0, 0,
 };
 
+// Defer constant evaluation until Clang has instantiated Update::AssignEach.
+template <const auto& Bytes>
+light::Update DecodeAtCompileTime() {
+  constexpr auto decoded{protocol::DecodeLightUpdate(Bytes)};
+  static_assert(decoded && decoded->consumed == Bytes.size());
+  return decoded->update;
+}
+
 void TestCompactUpdateWireOrder() {
   std::array<std::uint8_t, kMixed.size()> bytes{};
   TEST_ASSERT_EQUAL_UINT32(
     bytes.size(), protocol::EncodeLightUpdate(bytes, MixedUpdate())
   );
   TEST_ASSERT_TRUE(bytes == kMixed);
-  constexpr auto decoded{protocol::DecodeLightUpdate(kMixed)};
-  static_assert(decoded && decoded->consumed == kMixed.size());
-  TEST_ASSERT_TRUE(decoded->update == MixedUpdate());
+  TEST_ASSERT_TRUE(DecodeAtCompileTime<kMixed>() == MixedUpdate());
 }
 
 void TestCompactUpdateMinimumAndZeroDuration() {
@@ -201,6 +207,22 @@ void TestCompactUpdateRejectsMixedHold() {
   TEST_ASSERT_TRUE(decoded && decoded->update == update);
 }
 
+void TestCompactUpdateRejectsLiveWithoutWriting() {
+  light::Update update;
+  update.Live(Parameter::Brightness, {.signal_id = 1, .to = 5000});
+  CheckRejectedWithoutWriting(update);
+
+  update.Set(Parameter::Red, {.red = 42});
+  CheckRejectedWithoutWriting(update);
+
+  update.Set(Parameter::Brightness, {.brightness = 123});
+  Buffer bytes{};
+  const auto size{protocol::EncodeLightUpdate(bytes, update)};
+  TEST_ASSERT_TRUE(size > 0 && size <= bytes.size());
+  const auto decoded{protocol::DecodeLightUpdate(std::span{bytes}.first(size))};
+  TEST_ASSERT_TRUE(decoded && decoded->update == update);
+}
+
 }  // namespace
 
 int RunLightUpdateTests() {
@@ -218,6 +240,8 @@ int RunLightUpdateTests() {
 
   RUN_TEST(TestCompactUpdateRejectsHold);
   RUN_TEST(TestCompactUpdateRejectsMixedHold);
+
+  RUN_TEST(TestCompactUpdateRejectsLiveWithoutWriting);
 
   return UNITY_END();
 }

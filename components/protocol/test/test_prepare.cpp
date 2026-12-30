@@ -138,6 +138,24 @@ void TestPrepareRejectsMalformedUpdate() {
   TEST_ASSERT_FALSE(Prepare::Decode(bytes).has_value());
 }
 
+void TestPrepareRejectsUnsupportedInstructionsWithoutWriting() {
+  Payload bytes{};
+  bytes.fill(0xA5);
+  const auto before{bytes};
+  Prepare cue{.key = {1, 2}};
+  cue.update.Live(Parameter::Brightness, {.signal_id = 7, .to = 8000}, 100);
+  TEST_ASSERT_EQUAL_UINT32(0, cue.Encode(bytes));
+  TEST_ASSERT_TRUE(bytes == before);
+
+  cue.update.Set(Parameter::Red, {.red = 123});
+  TEST_ASSERT_EQUAL_UINT32(0, cue.Encode(bytes));
+  TEST_ASSERT_TRUE(bytes == before);
+
+  cue.update.Hold(Parameter::Brightness);
+  TEST_ASSERT_EQUAL_UINT32(0, cue.Encode(bytes));
+  TEST_ASSERT_TRUE(bytes == before);
+}
+
 }  // namespace
 
 int RunPrepareTests() {
@@ -151,6 +169,8 @@ int RunPrepareTests() {
   RUN_TEST(TestPrepareRejectsZeroIds);
   RUN_TEST(TestPrepareDoesNotWritePartialPacket);
   RUN_TEST(TestPrepareRejectsMalformedUpdate);
+
+  RUN_TEST(TestPrepareRejectsUnsupportedInstructionsWithoutWriting);
 
   return UNITY_END();
 }

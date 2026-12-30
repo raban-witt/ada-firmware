@@ -162,7 +162,10 @@ class Output {
         const auto elapsed{timing::Now() - received.received_at};
         receiver::StatsStore::Update([&](receiver::Stats& stats) {
           receiver::RecordApplication(
-            stats.go, last_applied_key_, *received.cue_key, elapsed
+            stats.go,
+            last_applied_key_,
+            *received.cue_key,
+            elapsed
           );
         });
       }
@@ -184,7 +187,7 @@ class Output {
 };
 
 void OutputTask(void*) {
-  Output output{};
+  static constinit Output output{};
   output.Run();
 }
 

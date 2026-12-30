@@ -12,9 +12,13 @@ namespace light {
 
 class SignalStore {
  public:
-  constexpr void Set(SignalId id, SignalValue value) noexcept {
+  [[nodiscard]] constexpr bool Set(SignalId id, SignalValue value) noexcept {
+    const bool is_first_value{!valid_[id]};
+
     values_[id] = value;
     valid_[id] = true;
+
+    return is_first_value;
   }
 
   [[nodiscard]] constexpr std::optional<SignalValue> operator()(

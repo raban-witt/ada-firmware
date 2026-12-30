@@ -1,10 +1,11 @@
 #include <unity.h>
 
 #include "animation/easing.hpp"
-#include "animation/fade.hpp"
+#include "animation/timeline.hpp"
 #include "light/engine.hpp"
 #include "light/parameter.hpp"
 #include "light/state.hpp"
+#include "light/update.hpp"
 #include "tests.hpp"
 
 namespace tests {
@@ -269,6 +270,78 @@ void TestSameTimestampCommands() {
   TEST_ASSERT_EQUAL_UINT16(20000, midpoint.blue);
 }
 
+void TestFrameTimerTracksAnyRunningTransition() {
+  Engine engine;
+  TEST_ASSERT_FALSE(engine.IsAnimating(0));
+  engine.To(Parameter::All, kTo, 100, Easing::Linear, 0);
+  TEST_ASSERT_TRUE(engine.IsAnimating(0));
+  TEST_ASSERT_TRUE(engine.IsAnimating(99));
+  engine.To(Parameter::Red, {}, 100, Easing::Linear, 99);
+  TEST_ASSERT_TRUE(engine.IsAnimating(100));
+  TEST_ASSERT_FALSE(engine.IsAnimating(199));
+}
+
+void TestFirstSignalActivatesAllWaitingParameters() {
+  Engine engine;
+  light::Update update;
+  update.Live(Parameter::All, {.signal_id = 0, .input_max = 100, .to = 8000}, 200);
+  engine.Apply(update, 100);
+  TEST_ASSERT_FALSE(engine.IsAnimating(100));
+  engine.SetSignal(1, 100, 125);
+  TEST_ASSERT_FALSE(engine.IsAnimating(125));
+  engine.SetSignal(0, 0, 200);
+  TEST_ASSERT_TRUE(engine.IsAnimating(200));
+  engine.SetSignal(0, 100, 250);
+  TEST_ASSERT_EQUAL_UINT16(4000, engine.StateAt(250).red);
+  TEST_ASSERT_FALSE(engine.IsAnimating(300));
+  const State expected{8000, 8000, 8000, 8000, 8000, 8000};
+  TEST_ASSERT_TRUE(engine.StateAt(300) == expected);
+  engine.SetSignal(0, 50, 350);
+  TEST_ASSERT_EQUAL_UINT16(4000, engine.StateAt(350).brightness);
+  TEST_ASSERT_FALSE(engine.IsAnimating(350));
+}
+
+void TestColorCuePreservesLiveBrightnessUntilHold() {
+  Engine engine;
+  engine.SetSignal(7, 25, 0);
+  light::Update live;
+  live.Live(Parameter::Brightness, {.signal_id = 7, .input_max = 100, .to = 8000});
+  engine.Apply(live, 10);
+  TEST_ASSERT_EQUAL_UINT16(2000, engine.StateAt(10).brightness);
+  TEST_ASSERT_FALSE(engine.IsAnimating(10));
+
+  engine.To(Parameter::Red, {.red = 8000}, 100, Easing::Linear, 20);
+  engine.SetSignal(7, 75, 70);
+  TEST_ASSERT_EQUAL_UINT16(6000, engine.StateAt(70).brightness);
+  TEST_ASSERT_EQUAL_UINT16(4000, engine.StateAt(70).red);
+
+  light::Update hold;
+  hold.Hold(Parameter::Brightness);
+  engine.Apply(hold, 70);
+  engine.SetSignal(7, 0, 80);
+  TEST_ASSERT_TRUE(engine.IsAnimating(80));
+  TEST_ASSERT_EQUAL_UINT16(6000, engine.StateAt(120).brightness);
+  TEST_ASSERT_EQUAL_UINT16(8000, engine.StateAt(120).red);
+  TEST_ASSERT_FALSE(engine.IsAnimating(120));
+}
+
+void TestMixedUpdateUsesIndependentMappingsForOneSignal() {
+  Engine engine;
+  light::Update update;
+  update.Live(Parameter::Red, {.signal_id = 3, .input_max = 100, .to = 8000});
+  update.Live(Parameter::Blue, {
+    .signal_id = 3, .input_max = 100, .from = 8000, .to = 0, .easing = Easing::QuadIn
+  });
+  update.Set(Parameter::Green, {.green = 42});
+  engine.Apply(update, 0);
+  engine.SetSignal(3, 50, 1);
+  const auto state{engine.StateAt(1)};
+  TEST_ASSERT_EQUAL_UINT16(4000, state.red);
+  TEST_ASSERT_EQUAL_UINT16(6000, state.blue);
+  TEST_ASSERT_EQUAL_UINT16(42, state.green);
+  TEST_ASSERT_FALSE(engine.IsAnimating(1));
+}
+
 }  // namespace
 
 int RunEngineTests() {
@@ -287,6 +360,11 @@ int RunEngineTests() {
   RUN_TEST(TestZeroDurationFromTo);
   RUN_TEST(TestStaggeredTemperatureAndBrightness);
   RUN_TEST(TestSameTimestampCommands);
+
+  RUN_TEST(TestFrameTimerTracksAnyRunningTransition);
+  RUN_TEST(TestFirstSignalActivatesAllWaitingParameters);
+  RUN_TEST(TestColorCuePreservesLiveBrightnessUntilHold);
+  RUN_TEST(TestMixedUpdateUsesIndependentMappingsForOneSignal);
 
   return UNITY_END();
 }

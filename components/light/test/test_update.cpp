@@ -53,7 +53,9 @@ void TestAssignReplacesOneTransition() {
   };
   update.Assign(Parameter::Red, fade);
   update.Assign(Parameter::Brightness, fade);
-  update.Assign(Parameter::Red, {.duration = 0, .from = 15, .to = 42});
+  update.Assign(
+    Parameter::Red, light::Transition{.duration = 0, .from = 15, .to = 42}
+  );
 
   const light::Transition immediate{.to = 42};
   TEST_ASSERT_TRUE(update.mask() == (Parameter::Red | Parameter::Brightness));
@@ -318,6 +320,50 @@ void TestToStartsFromHeldValue() {
   TEST_ASSERT_EQUAL_UINT16(6000, engine.StateAt(next + kSecond).red);
 }
 
+void TestImmediateLiveNormalizesOnlyTransitionEasing() {
+  const light::LiveMapping mapping{
+    .signal_id = 7, .from = 8000, .to = 1000, .easing = Easing::QuadIn
+  };
+  Update update;
+  update.Live(Parameter::Rgb, mapping, 0, Easing::QuadOut);
+
+  const light::Instruction expected{light::LiveTransition{.mapping = mapping}};
+  TEST_ASSERT_TRUE(update.mask() == Parameter::Rgb);
+  for (const auto p : {Parameter::Red, Parameter::Green, Parameter::Blue}) {
+    TEST_ASSERT_TRUE(update.instruction(p) == expected);
+  }
+}
+
+void TestLiveRetainsDurationAndIndependentEasings() {
+  const light::LiveMapping mapping{
+    .signal_id = 2, .to = 5000, .easing = Easing::QuadIn
+  };
+  Update update;
+  update.Live(Parameter::Brightness, mapping, kSecond, Easing::CubicIn);
+  const light::Instruction expected{light::LiveTransition{
+    .mapping = mapping, .duration = kSecond, .easing = Easing::CubicIn
+  }};
+  TEST_ASSERT_TRUE(update.instruction(Parameter::Brightness) == expected);
+}
+
+void TestAssignMaskAndPartialReplacement() {
+  Update update;
+  update.Assign(Parameter::Rgb, light::Transition{.from = 5, .to = 42});
+  CheckSet(update, Parameter::Red, 42);
+  CheckSet(update, Parameter::Green, 42);
+  update.Hold(Parameter::Rgb);
+  update.Live(Parameter::Red | Parameter::Blue, {.signal_id = 2, .to = 5000});
+  update.Set(Parameter::Blue, {.blue = 100});
+  TEST_ASSERT_TRUE(update.mask() == Parameter::Rgb);
+  TEST_ASSERT_TRUE(std::holds_alternative<light::LiveTransition>(
+    update.instruction(Parameter::Red)
+  ));
+  TEST_ASSERT_TRUE(std::holds_alternative<light::Hold>(
+    update.instruction(Parameter::Green)
+  ));
+  CheckSet(update, Parameter::Blue, 100);
+}
+
 }  // namespace
 
 int RunUpdateTests() {
@@ -343,6 +389,10 @@ int RunUpdateTests() {
   RUN_TEST(TestHoldPreservesOtherParameters);
   RUN_TEST(TestHoldAllStopsAnimation);
   RUN_TEST(TestToStartsFromHeldValue);
+
+  RUN_TEST(TestImmediateLiveNormalizesOnlyTransitionEasing);
+  RUN_TEST(TestLiveRetainsDurationAndIndependentEasings);
+  RUN_TEST(TestAssignMaskAndPartialReplacement);
 
   return UNITY_END();
 }

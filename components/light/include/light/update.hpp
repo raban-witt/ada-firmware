@@ -6,8 +6,10 @@
 #include <optional>
 #include <variant>
 
-#include "animation/fade.hpp"
+#include "animation/easing.hpp"
+#include "animation/timeline.hpp"
 #include "light/detail/parameter_descriptor.hpp"
+#include "light/live_mapping.hpp"
 #include "light/parameter.hpp"
 #include "light/state.hpp"
 
@@ -26,12 +28,22 @@ struct Hold {
   constexpr bool operator==(const Hold&) const = default;
 };
 
-using Instruction = std::variant<Transition, Hold>;
+struct LiveTransition {
+  LiveMapping mapping{};
+  animation::Duration duration{};
+  animation::Easing easing{animation::Easing::Linear};
 
+  constexpr bool operator==(const LiveTransition&) const = default;
+};
+
+using Instruction = std::variant<Transition, Hold, LiveTransition>;
+
+// Each write replaces the instruction for every selected parameter.
+// Parameters outside the mask retain their previous instructions.
 class Update {
  public:
   constexpr void Set(Parameter mask, const State& state) noexcept {
-    Assign(mask, nullptr, state, 0, animation::Easing::Linear);
+    AssignState(mask, nullptr, state, 0, animation::Easing::Linear);
   }
 
   constexpr void To(
@@ -40,7 +52,7 @@ class Update {
     animation::Duration duration,
     animation::Easing easing
   ) noexcept {
-    Assign(mask, nullptr, to, duration, easing);
+    AssignState(mask, nullptr, to, duration, easing);
   }
 
   constexpr void FromTo(
@@ -50,28 +62,31 @@ class Update {
     animation::Duration duration,
     animation::Easing easing
   ) noexcept {
-    Assign(mask, &from, to, duration, easing);
+    AssignState(mask, &from, to, duration, easing);
   }
 
   constexpr void Hold(Parameter mask) noexcept {
-    assert(IsValidMask(mask));
-
-    for (const auto& [parameter, _] : detail::kParameters) {
-      if (Contains(mask, parameter)) {
-        instructions_[IndexOf(parameter)] = light::Hold{};
-      }
-    }
-
-    mask_ = mask_ | mask;
+    Assign(mask, light::Hold{});
   }
 
-  constexpr void Assign(Parameter parameter, const Transition& value) noexcept {
-    assert(animation::IsValidEasing(value.easing));
+  constexpr void Live(
+    Parameter mask,
+    const LiveMapping& mapping,
+    animation::Duration duration = 0,
+    animation::Easing easing = animation::Easing::Linear
+  ) noexcept {
+    Assign(
+      mask,
+      LiveTransition{.mapping = mapping, .duration = duration, .easing = easing}
+    );
+  }
 
-    // A zero-duration fade has the same representation as Set.
-    instructions_[IndexOf(parameter)] =
-      value.duration == 0 ? Transition{.to = value.to} : value;
-    mask_ = mask_ | parameter;
+  constexpr void Assign(Parameter mask, Instruction instruction) noexcept {
+    std::visit([](auto& value) { Normalize(value); }, instruction);
+
+    AssignEach(mask, [&instruction](auto) noexcept -> const Instruction& {
+      return instruction;
+    });
   }
 
   [[nodiscard]] constexpr const Instruction& instruction(
@@ -80,38 +95,65 @@ class Update {
     return instructions_[IndexOf(parameter)];
   }
 
-  constexpr bool operator==(const Update&) const = default;
-
   [[nodiscard]] constexpr Parameter mask() const noexcept {
     return mask_;
   }
 
+  constexpr bool operator==(const Update&) const = default;
+
  private:
-  constexpr void Assign(
+  constexpr void
+  AssignEach(Parameter mask, const auto& make_instruction) noexcept {
+    assert(IsValidMask(mask));
+
+    for (const auto& [parameter, member] : detail::kParameters) {
+      if (Contains(mask, parameter)) {
+        instructions_[IndexOf(parameter)] = make_instruction(member);
+      }
+    }
+
+    mask_ = mask_ | mask;
+  }
+
+  constexpr void AssignState(
     Parameter mask,
     const State* from,
     const State& to,
     animation::Duration duration,
     animation::Easing easing
   ) noexcept {
-    assert(IsValidMask(mask));
+    AssignEach(mask, [&](auto member) noexcept {
+      Transition transition{
+        .duration = duration,
+        .from = from ? std::optional{from->*member} : std::nullopt,
+        .to = to.*member,
+        .easing = easing
+      };
 
-    for (const auto& [parameter, member] : detail::kParameters) {
-      if (!Contains(mask, parameter)) {
-        continue;
-      }
+      Normalize(transition);
+      return transition;
+    });
+  }
 
-      Assign(
-        parameter,
-        {
-          .duration = duration,
-          .from = from ? std::optional{from->*member} : std::nullopt,
-          .to = to.*member,
-          .easing = easing,
-        }
-      );
+  static constexpr void Normalize(Transition& value) noexcept {
+    assert(animation::IsValidEasing(value.easing));
+
+    if (value.duration == 0) {
+      value.from.reset();
+      value.easing = animation::Easing::Linear;
     }
   }
+
+  static constexpr void Normalize(LiveTransition& value) noexcept {
+    assert(value.mapping.IsValid());
+    assert(animation::IsValidEasing(value.easing));
+
+    if (value.duration == 0) {
+      value.easing = animation::Easing::Linear;
+    }
+  }
+
+  static constexpr void Normalize(light::Hold&) noexcept {}
 
   Parameter mask_{Parameter::None};
   std::array<Instruction, detail::kParameters.size()> instructions_{};

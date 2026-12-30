@@ -20,6 +20,7 @@ int RunAll() {
   failures += RunValueSourceTests();
   failures += RunActiveTransitionTests();
   failures += RunSignalStoreTests();
+  failures += RunParameterStateTests();
   failures += RunEngineTests();
   failures += RunSerializationTests();
   failures += RunHeaderTests();
