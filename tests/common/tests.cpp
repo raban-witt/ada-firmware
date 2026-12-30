@@ -17,6 +17,8 @@ int RunAll() {
   failures += RunParameterTests();
   failures += RunUpdateTests();
   failures += RunLiveMappingTests();
+  failures += RunValueSourceTests();
+  failures += RunActiveTransitionTests();
   failures += RunEngineTests();
   failures += RunSerializationTests();
   failures += RunHeaderTests();
