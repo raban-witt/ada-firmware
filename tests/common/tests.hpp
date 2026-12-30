@@ -5,6 +5,7 @@ namespace tests {
 [[nodiscard]] int RunEasingTests();
 [[nodiscard]] int RunEasingCacheTests();
 [[nodiscard]] int RunInterpolationTests();
+[[nodiscard]] int RunTimelineTests();
 [[nodiscard]] int RunFadeTests();
 [[nodiscard]] int RunParameterTests();
 [[nodiscard]] int RunUpdateTests();

@@ -77,11 +77,12 @@ class Engine {
 
       // Sample the current value at apply time for To().
       fade = animation::Fade{
-        .start = now,
-        .duration = transition.duration,
+        .timeline =
+          {.start = now,
+           .duration = transition.duration,
+           .easing = animation::ResolveEasing(transition.easing)},
         .from = transition.from ? *transition.from : fade.ValueAt(now, cache),
         .to = transition.to,
-        .easing = animation::ResolveEasing(transition.easing),
       };
     }
   }
@@ -104,7 +105,7 @@ class Engine {
     animation::Timestamp now
   ) const noexcept {
     return std::ranges::any_of(fades_, [now](const auto& fade) {
-      return !fade.IsFinished(now);
+      return !fade.timeline.IsFinished(now);
     });
   }
 
