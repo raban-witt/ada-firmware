@@ -1,0 +1,38 @@
+#pragma once
+
+#include <array>
+#include <bitset>
+#include <cstddef>
+#include <limits>
+#include <optional>
+
+#include "light/live_mapping.hpp"
+
+namespace light {
+
+class SignalStore {
+ public:
+  constexpr void Set(SignalId id, SignalValue value) noexcept {
+    values_[id] = value;
+    valid_[id] = true;
+  }
+
+  [[nodiscard]] constexpr std::optional<SignalValue> operator()(
+    SignalId id
+  ) const noexcept {
+    if (!valid_[id]) {
+      return std::nullopt;
+    }
+    return values_[id];
+  }
+
+ private:
+  static constexpr std::size_t kCapacity{
+    std::numeric_limits<SignalId>::max() + 1
+  };
+
+  std::array<SignalValue, kCapacity> values_{};
+  std::bitset<kCapacity> valid_{};
+};
+
+}  // namespace light

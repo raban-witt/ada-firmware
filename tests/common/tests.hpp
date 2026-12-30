@@ -12,6 +12,7 @@ namespace tests {
 [[nodiscard]] int RunLiveMappingTests();
 [[nodiscard]] int RunValueSourceTests();
 [[nodiscard]] int RunActiveTransitionTests();
+[[nodiscard]] int RunSignalStoreTests();
 [[nodiscard]] int RunEngineTests();
 [[nodiscard]] int RunSerializationTests();
 [[nodiscard]] int RunHeaderTests();
