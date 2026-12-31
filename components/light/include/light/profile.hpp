@@ -24,6 +24,6 @@ struct Profile {
   };
 };
 
-static_assert(control::IsValidProfile<Profile>());
+static_assert(control::Profile<Profile>);
 
 }  // namespace light

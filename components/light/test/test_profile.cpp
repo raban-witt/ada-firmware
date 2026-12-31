@@ -13,7 +13,6 @@ namespace {
 static_assert(std::same_as<light::Profile::Parameter, light::Parameter>);
 static_assert(std::same_as<light::Profile::State, light::State>);
 static_assert(control::Profile<light::Profile>);
-static_assert(control::IsValidProfile<light::Profile>());
 
 // A swap of two valid field pointers still passes generic validation.
 using light::Parameter;

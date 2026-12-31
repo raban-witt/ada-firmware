@@ -76,7 +76,6 @@ struct OtherState : Pair {
 };
 
 static_assert(control::Profile<Pair>);
-static_assert(control::IsValidProfile<Pair>());
 static_assert(!control::Profile<Types>);
 static_assert(!control::Profile<MutableTable>);
 static_assert(!control::Profile<WrongElement>);
@@ -96,10 +95,10 @@ using CombinedBits = ModifiedPair<kA, Entry{Channel::All, &Values::b}>;
 using NullMember = ModifiedPair<Entry{Channel::A, nullptr}, kB>;
 using RepeatedMember = ModifiedPair<kA, Entry{Channel::B, &Values::a}>;
 
-static_assert(!control::IsValidProfile<SwappedBits>());
-static_assert(!control::IsValidProfile<CombinedBits>());
-static_assert(!control::IsValidProfile<NullMember>());
-static_assert(!control::IsValidProfile<RepeatedMember>());
+static_assert(!control::Profile<SwappedBits>);
+static_assert(!control::Profile<CombinedBits>);
+static_assert(!control::Profile<NullMember>);
+static_assert(!control::Profile<RepeatedMember>);
 
 // Use distinct fields even for the first profile beyond the D1 limit.
 struct Bank {
@@ -136,20 +135,18 @@ struct DistantDuplicate : FullBank {
   }();
 };
 
-using control::IsValidProfile;
-
-static_assert(!IsValidProfile<BankProfile<std::uint8_t, 0, 0>>());
-static_assert(IsValidProfile<BankProfile<std::uint8_t, 1, 1>>());
-static_assert(IsValidProfile<BankProfile<std::uint8_t, 8, 0xff>>());
-static_assert(!IsValidProfile<BankProfile<std::uint8_t, 9, 0xff>>());
-static_assert(IsValidProfile<FullBank>());
-static_assert(!IsValidProfile<DistantDuplicate>());
-static_assert(!IsValidProfile<BankProfile<std::uint32_t, 17, 0x1ffff>>());
+static_assert(!control::Profile<BankProfile<std::uint8_t, 0, 0>>);
+static_assert(control::Profile<BankProfile<std::uint8_t, 1, 1>>);
+static_assert(control::Profile<BankProfile<std::uint8_t, 8, 0xff>>);
+static_assert(!control::Profile<BankProfile<std::uint8_t, 9, 0xff>>);
+static_assert(control::Profile<FullBank>);
+static_assert(!control::Profile<DistantDuplicate>);
+static_assert(!control::Profile<BankProfile<std::uint32_t, 17, 0x1ffff>>);
 
 // Nonzero None, missing bit in All, extra bit in All.
-static_assert(!IsValidProfile<BankProfile<std::uint8_t, 2, 3, 1>>());
-static_assert(!IsValidProfile<BankProfile<std::uint8_t, 2, 1>>());
-static_assert(!IsValidProfile<BankProfile<std::uint8_t, 2, 7>>());
+static_assert(!control::Profile<BankProfile<std::uint8_t, 2, 3, 1>>);
+static_assert(!control::Profile<BankProfile<std::uint8_t, 2, 1>>);
+static_assert(!control::Profile<BankProfile<std::uint8_t, 2, 7>>);
 
 }  // namespace
 }  // namespace tests
