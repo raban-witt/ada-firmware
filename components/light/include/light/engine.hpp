@@ -10,8 +10,8 @@
 #include "control/live_mapping.hpp"
 #include "control/parameter_state.hpp"
 #include "control/signal_store.hpp"
-#include "light/detail/parameter_descriptor.hpp"
 #include "light/parameter.hpp"
+#include "light/profile.hpp"
 #include "light/state.hpp"
 #include "light/update.hpp"
 
@@ -59,7 +59,7 @@ class Engine {
     animation::EasingCache cache{};
 
     for (auto&& [parameter, descriptor] :
-         std::views::zip(parameters_, detail::kParameters)) {
+         std::views::zip(parameters_, Profile::kParameters)) {
       if (!Contains(update.mask(), descriptor.parameter)) {
         continue;
       }
@@ -91,7 +91,7 @@ class Engine {
     animation::EasingCache cache{};
 
     for (auto&& [parameter, descriptor] :
-         std::views::zip(parameters_, detail::kParameters)) {
+         std::views::zip(parameters_, Profile::kParameters)) {
       state.*descriptor.member = parameter.ValueAt(now, signals_, cache);
     }
 
@@ -108,7 +108,8 @@ class Engine {
 
  private:
   control::SignalStore signals_{};
-  std::array<control::ParameterState, detail::kParameters.size()> parameters_{};
+  std::array<control::ParameterState, Profile::kParameters.size()>
+    parameters_{};
 };
 
 }  // namespace light

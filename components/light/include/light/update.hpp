@@ -10,8 +10,8 @@
 #include "animation/timeline.hpp"
 #include "control/instruction.hpp"
 #include "control/live_mapping.hpp"
-#include "light/detail/parameter_descriptor.hpp"
 #include "light/parameter.hpp"
+#include "light/profile.hpp"
 #include "light/state.hpp"
 
 namespace light {
@@ -63,15 +63,16 @@ class Update {
     );
   }
 
-  constexpr void Assign(
-    Parameter mask,
-    control::Instruction instruction
-  ) noexcept {
+  constexpr void
+  Assign(Parameter mask, control::Instruction instruction) noexcept {
     std::visit([](auto& value) { Normalize(value); }, instruction);
 
-    AssignEach(mask, [&instruction](auto) noexcept -> const control::Instruction& {
-      return instruction;
-    });
+    AssignEach(
+      mask,
+      [&instruction](auto) noexcept -> const control::Instruction& {
+        return instruction;
+      }
+    );
   }
 
   [[nodiscard]] constexpr const control::Instruction& instruction(
@@ -91,7 +92,7 @@ class Update {
   AssignEach(Parameter mask, const auto& make_instruction) noexcept {
     assert(IsValidMask(mask));
 
-    for (const auto& [parameter, member] : detail::kParameters) {
+    for (const auto& [parameter, member] : Profile::kParameters) {
       if (Contains(mask, parameter)) {
         instructions_[IndexOf(parameter)] = make_instruction(member);
       }
@@ -141,7 +142,7 @@ class Update {
   static constexpr void Normalize(control::Hold&) noexcept {}
 
   Parameter mask_{Parameter::None};
-  std::array<control::Instruction, detail::kParameters.size()> instructions_{};
+  std::array<control::Instruction, Profile::kParameters.size()> instructions_{};
 };
 
 }  // namespace light
