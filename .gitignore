@@ -92,3 +92,7 @@ sdkconfig.esp32c3.old
 
 # Local hardware configuration
 /Makefile.local
+
+# GO reliability measurements
+/ada-go-reliability-*.csv
+/ada-go-reliability-*.json
