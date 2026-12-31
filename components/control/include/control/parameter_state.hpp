@@ -7,7 +7,7 @@
 
 #include "animation/easing.hpp"
 #include "animation/easing_cache.hpp"
-#include "animation/timeline.hpp"
+#include "animation/timing.hpp"
 #include "control/active_transition.hpp"
 #include "control/instruction.hpp"
 #include "control/live_mapping.hpp"
@@ -40,11 +40,11 @@ class ParameterState {
       return;
     }
 
-    auto& timeline{transition_.timeline};
+    auto& timing{transition_.timing};
 
     // Keep the original deadline even if the first signal arrives late.
-    timeline.duration = timeline.Remaining(now);
-    timeline.start = now;
+    timing.duration = timing.Remaining(now);
+    timing.start = now;
 
     waiting_for_.reset();
   }
@@ -66,12 +66,12 @@ class ParameterState {
   [[nodiscard]] constexpr bool IsAnimating(
     animation::Timestamp now
   ) const noexcept {
-    return !waiting_for_ && !transition_.timeline.IsFinished(now);
+    return !waiting_for_ && !transition_.timing.IsFinished(now);
   }
 
  private:
-  [[nodiscard]] static constexpr animation::Timeline
-  MakeTimeline(const auto& transition, animation::Timestamp now) noexcept {
+  [[nodiscard]] static constexpr animation::Timing
+  MakeTiming(const auto& transition, animation::Timestamp now) noexcept {
     return {
       .start = now,
       .duration = transition.duration,
@@ -88,7 +88,7 @@ class ParameterState {
       return transition_.from;
     }
 
-    if (transition_.timeline.IsFinished(now)) {
+    if (transition_.timing.IsFinished(now)) {
       return transition_.to;
     }
 
@@ -108,7 +108,7 @@ class ParameterState {
     }
 
     transition_ = ActiveTransition{
-      .timeline = MakeTimeline(value, now),
+      .timing = MakeTiming(value, now),
       .from = value.from ? ValueSource{*value.from}
                          : CurrentSource(now, lookup, cache),
       .to = ValueSource{value.to}
@@ -126,7 +126,7 @@ class ParameterState {
     const auto id{value.mapping.signal_id};
 
     transition_ = ActiveTransition{
-      .timeline = MakeTimeline(value, now),
+      .timing = MakeTiming(value, now),
       .from = CurrentSource(now, lookup, cache),
       .to = ValueSource{value.mapping}
     };

@@ -14,19 +14,19 @@ using animation::Easing;
 using animation::ResolveEasing;
 
 constexpr animation::Fade kFade{
-  .timeline = {.start = 1'000'000, .duration = 2'000'000},
+  .timing = {.start = 1'000'000, .duration = 2'000'000},
   .from = 10000,
   .to = 50000,
 };
 
 void TestFadeBeforeStart() {
   TEST_ASSERT_EQUAL_UINT16(10000, kFade.ValueAt(999'999));
-  TEST_ASSERT_FALSE(kFade.timeline.IsFinished(999'999));
+  TEST_ASSERT_FALSE(kFade.timing.IsFinished(999'999));
 }
 
 void TestFadeAtStart() {
   TEST_ASSERT_EQUAL_UINT16(10000, kFade.ValueAt(1'000'000));
-  TEST_ASSERT_FALSE(kFade.timeline.IsFinished(1'000'000));
+  TEST_ASSERT_FALSE(kFade.timing.IsFinished(1'000'000));
 }
 
 void TestLinearFadeMidpoint() {
@@ -34,13 +34,13 @@ void TestLinearFadeMidpoint() {
 }
 
 void TestFadeAtEnd() {
-  TEST_ASSERT_FALSE(kFade.timeline.IsFinished(2'999'999));
-  TEST_ASSERT_TRUE(kFade.timeline.IsFinished(3'000'000));
+  TEST_ASSERT_FALSE(kFade.timing.IsFinished(2'999'999));
+  TEST_ASSERT_TRUE(kFade.timing.IsFinished(3'000'000));
   TEST_ASSERT_EQUAL_UINT16(50000, kFade.ValueAt(3'000'000));
 }
 
 void TestFadeAfterEnd() {
-  TEST_ASSERT_TRUE(kFade.timeline.IsFinished(4'000'000));
+  TEST_ASSERT_TRUE(kFade.timing.IsFinished(4'000'000));
   TEST_ASSERT_EQUAL_UINT16(50000, kFade.ValueAt(4'000'000));
 }
 
@@ -50,13 +50,13 @@ void TestZeroDurationFade() {
     .to = 10000,
   };
 
-  TEST_ASSERT_TRUE(fade.timeline.IsFinished(0));
+  TEST_ASSERT_TRUE(fade.timing.IsFinished(0));
   TEST_ASSERT_EQUAL_UINT16(10000, fade.ValueAt(0));
 }
 
 void TestDescendingFade() {
   constexpr animation::Fade fade{
-    .timeline = {.duration = 4'000'000},
+    .timing = {.duration = 4'000'000},
     .from = 50000,
     .to = 10000,
   };
@@ -66,7 +66,7 @@ void TestDescendingFade() {
 
 void TestSharedCache() {
   auto quad{kFade};
-  quad.timeline.easing = ResolveEasing(Easing::QuadIn);
+  quad.timing.easing = ResolveEasing(Easing::QuadIn);
 
   auto other{kFade};
   other.to = 30000;
@@ -81,29 +81,29 @@ void TestSharedCache() {
 
 void TestTwentyMinuteFade() {
   auto fade{kFade};
-  fade.timeline.duration = 1'200'000'000;
+  fade.timing.duration = 1'200'000'000;
 
-  const auto end{fade.timeline.start + fade.timeline.duration};
+  const auto end{fade.timing.start + fade.timing.duration};
 
-  TEST_ASSERT_EQUAL_UINT16(20000, fade.ValueAt(fade.timeline.start + 300'000'000));
-  TEST_ASSERT_EQUAL_UINT16(30000, fade.ValueAt(fade.timeline.start + 600'000'000));
-  TEST_ASSERT_EQUAL_UINT16(40000, fade.ValueAt(fade.timeline.start + 900'000'000));
-  TEST_ASSERT_FALSE(fade.timeline.IsFinished(end - 1));
-  TEST_ASSERT_TRUE(fade.timeline.IsFinished(end));
+  TEST_ASSERT_EQUAL_UINT16(20000, fade.ValueAt(fade.timing.start + 300'000'000));
+  TEST_ASSERT_EQUAL_UINT16(30000, fade.ValueAt(fade.timing.start + 600'000'000));
+  TEST_ASSERT_EQUAL_UINT16(40000, fade.ValueAt(fade.timing.start + 900'000'000));
+  TEST_ASSERT_FALSE(fade.timing.IsFinished(end - 1));
+  TEST_ASSERT_TRUE(fade.timing.IsFinished(end));
   TEST_ASSERT_EQUAL_UINT16(50000, fade.ValueAt(end));
 }
 
 void TestLargeTimestamps() {
   auto fade{kFade};
-  fade.timeline.start = animation::Timestamp{1} << 48;
+  fade.timing.start = animation::Timestamp{1} << 48;
 
-  const auto midpoint{fade.timeline.start + fade.timeline.duration / 2};
+  const auto midpoint{fade.timing.start + fade.timing.duration / 2};
   const auto later{midpoint + (animation::Timestamp{1} << 32)};
 
-  TEST_ASSERT_EQUAL_UINT16(10000, fade.ValueAt(fade.timeline.start - 1));
+  TEST_ASSERT_EQUAL_UINT16(10000, fade.ValueAt(fade.timing.start - 1));
   TEST_ASSERT_EQUAL_UINT16(30000, fade.ValueAt(midpoint));
-  TEST_ASSERT_FALSE(fade.timeline.IsFinished(midpoint));
-  TEST_ASSERT_TRUE(fade.timeline.IsFinished(later));
+  TEST_ASSERT_FALSE(fade.timing.IsFinished(midpoint));
+  TEST_ASSERT_TRUE(fade.timing.IsFinished(later));
   TEST_ASSERT_EQUAL_UINT16(50000, fade.ValueAt(later));
 }
 
@@ -116,7 +116,7 @@ float CountingQuadIn(float p) noexcept {
 
 void TestCacheReuse() {
   auto first{kFade};
-  first.timeline.easing = CountingQuadIn;
+  first.timing.easing = CountingQuadIn;
 
   auto second{first};
   second.from = 50000;
@@ -135,7 +135,7 @@ void TestCacheReuse() {
 
 void TestCacheDurationChange() {
   auto longer{kFade};
-  longer.timeline.duration = 4'000'000;
+  longer.timing.duration = 4'000'000;
 
   animation::EasingCache cache{};
 
@@ -145,10 +145,10 @@ void TestCacheDurationChange() {
 
 void TestCacheEasingChange() {
   auto quad{kFade};
-  quad.timeline.easing = ResolveEasing(Easing::QuadIn);
+  quad.timing.easing = ResolveEasing(Easing::QuadIn);
 
   auto cubic{kFade};
-  cubic.timeline.easing = ResolveEasing(Easing::CubicIn);
+  cubic.timing.easing = ResolveEasing(Easing::CubicIn);
 
   animation::EasingCache cache{};
 
@@ -159,12 +159,12 @@ void TestCacheEasingChange() {
 
 void TestEasingEndpoints() {
   auto fade{kFade};
-  const auto end{fade.timeline.start + fade.timeline.duration};
+  const auto end{fade.timing.start + fade.timing.duration};
 
   for (int id{}; id < std::to_underlying(Easing::Count); ++id) {
-    fade.timeline.easing = ResolveEasing(static_cast<Easing>(id));
+    fade.timing.easing = ResolveEasing(static_cast<Easing>(id));
 
-    TEST_ASSERT_EQUAL_UINT16(fade.from, fade.ValueAt(fade.timeline.start));
+    TEST_ASSERT_EQUAL_UINT16(fade.from, fade.ValueAt(fade.timing.start));
     TEST_ASSERT_EQUAL_UINT16(fade.to, fade.ValueAt(end));
     TEST_ASSERT_EQUAL_UINT16(fade.to, fade.ValueAt(end + 1));
   }
@@ -176,12 +176,12 @@ void TestDescendingOvershoot() {
   fade.to = 10000;
 
   for (const auto easing : {Easing::BackIn, Easing::ElasticIn}) {
-    fade.timeline.easing = ResolveEasing(easing);
+    fade.timing.easing = ResolveEasing(easing);
     TEST_ASSERT_TRUE(fade.ValueAt(1'500'000) > fade.from);
   }
 
   for (const auto easing : {Easing::BackOut, Easing::ElasticOut}) {
-    fade.timeline.easing = ResolveEasing(easing);
+    fade.timing.easing = ResolveEasing(easing);
     TEST_ASSERT_TRUE(fade.ValueAt(2'500'000) < fade.to);
   }
 }

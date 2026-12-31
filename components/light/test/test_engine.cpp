@@ -1,7 +1,7 @@
 #include <unity.h>
 
 #include "animation/easing.hpp"
-#include "animation/timeline.hpp"
+#include "animation/timing.hpp"
 #include "light/engine.hpp"
 #include "light/parameter.hpp"
 #include "light/state.hpp"

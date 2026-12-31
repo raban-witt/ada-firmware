@@ -4,7 +4,7 @@
 
 #include "animation/easing.hpp"
 #include "animation/easing_cache.hpp"
-#include "animation/timeline.hpp"
+#include "animation/timing.hpp"
 #include "control/active_transition.hpp"
 #include "control/live_mapping.hpp"
 #include "control/value_source.hpp"
@@ -22,14 +22,14 @@ using control::SignalId;
 using control::SignalValue;
 using control::ValueSource;
 
-constexpr animation::Timeline kTimeline{.start = 100, .duration = 200};
+constexpr animation::Timing kTiming{.start = 100, .duration = 200};
 constexpr ValueSource kFrom{
   LiveMapping{.signal_id = 1, .input_max = 100, .to = 10000}
 };
 constexpr ValueSource kTo{
   LiveMapping{.signal_id = 2, .input_max = 100, .to = 10000}
 };
-constexpr ActiveTransition kLive{.timeline = kTimeline, .from = kFrom, .to = kTo};
+constexpr ActiveTransition kLive{.timing = kTiming, .from = kFrom, .to = kTo};
 
 struct Signals {
   std::optional<SignalValue> first{};
@@ -52,7 +52,7 @@ struct Signals {
 
 void TestStaticTransition() {
   const ActiveTransition transition{
-    .timeline = kTimeline, .from = ValueSource{9000}, .to = ValueSource{1000}
+    .timing = kTiming, .from = ValueSource{9000}, .to = ValueSource{1000}
   };
   EasingCache cache{};
   const Signals signals{};
@@ -65,7 +65,7 @@ void TestStaticTransition() {
 
 void TestInstantTransitionUsesOnlyTarget() {
   const ActiveTransition transition{
-    .timeline = {.start = 100}, .from = kFrom, .to = kTo
+    .timing = {.start = 100}, .from = kFrom, .to = kTo
   };
   EasingCache cache{};
   Signals signals{.second = 75};
@@ -116,7 +116,7 @@ void TestMissingTargetDuringBlend() {
 
 void TestStaticToLive() {
   const ActiveTransition transition{
-    .timeline = kTimeline, .from = ValueSource{2000}, .to = kTo
+    .timing = kTiming, .from = ValueSource{2000}, .to = kTo
   };
   EasingCache cache{};
   Signals signals{.second = 100};
@@ -128,7 +128,7 @@ void TestStaticToLive() {
 
 void TestLiveToStatic() {
   const ActiveTransition transition{
-    .timeline = kTimeline, .from = kFrom, .to = ValueSource{2000}
+    .timing = kTiming, .from = kFrom, .to = ValueSource{2000}
   };
   EasingCache cache{};
   Signals signals{.first = 100};
@@ -149,9 +149,9 @@ void TestLiveBlendResamplesBothSources() {
   TEST_ASSERT_TRUE(kLive.ValueAt(150, signals, cache) == 3750);
 }
 
-void TestMappingAndTimelineEasingsShareCache() {
+void TestMappingAndTimingEasingsShareCache() {
   const ActiveTransition transition{
-    .timeline = {.duration = 100, .easing = ResolveEasing(Easing::CubicIn)},
+    .timing = {.duration = 100, .easing = ResolveEasing(Easing::CubicIn)},
     .from = ValueSource{LiveMapping{
       .signal_id = 1, .input_max = 100, .to = 8000, .easing = Easing::QuadIn
     }},
@@ -180,7 +180,7 @@ int RunActiveTransitionTests() {
   RUN_TEST(TestStaticToLive);
   RUN_TEST(TestLiveToStatic);
   RUN_TEST(TestLiveBlendResamplesBothSources);
-  RUN_TEST(TestMappingAndTimelineEasingsShareCache);
+  RUN_TEST(TestMappingAndTimingEasingsShareCache);
 
   return UNITY_END();
 }

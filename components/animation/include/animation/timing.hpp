@@ -10,7 +10,7 @@ namespace animation {
 using Timestamp = std::int64_t;
 using Duration = std::uint32_t;
 
-struct Timeline {
+struct Timing {
   Timestamp start{};
   Duration duration{};
 

@@ -7,7 +7,7 @@
 #include <variant>
 
 #include "animation/easing.hpp"
-#include "animation/timeline.hpp"
+#include "animation/timing.hpp"
 #include "control/bitmask.hpp"
 #include "control/instruction.hpp"
 #include "control/live_mapping.hpp"

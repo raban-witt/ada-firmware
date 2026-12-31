@@ -6,7 +6,7 @@
 
 #include "animation/easing.hpp"
 #include "animation/easing_cache.hpp"
-#include "animation/timeline.hpp"
+#include "animation/timing.hpp"
 #include "control/bitmask.hpp"
 #include "control/live_mapping.hpp"
 #include "control/parameter_state.hpp"

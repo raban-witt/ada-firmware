@@ -5,7 +5,7 @@
 #include <variant>
 
 #include "animation/easing.hpp"
-#include "animation/timeline.hpp"
+#include "animation/timing.hpp"
 #include "control/live_mapping.hpp"
 
 namespace control {

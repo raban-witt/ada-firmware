@@ -12,7 +12,7 @@ int RunAll() {
   int failures{RunEasingTests()};
   failures += RunEasingCacheTests();
   failures += RunInterpolationTests();
-  failures += RunTimelineTests();
+  failures += RunTimingTests();
   failures += RunFadeTests();
   failures += RunParameterTests();
   failures += RunUpdateTests();

@@ -11,7 +11,7 @@ set(ADA_TEST_SOURCES
     "${ADA_COMPONENTS_DIR}/animation/test/test_easing.cpp"
     "${ADA_COMPONENTS_DIR}/animation/test/test_easing_cache.cpp"
     "${ADA_COMPONENTS_DIR}/animation/test/test_interpolation.cpp"
-    "${ADA_COMPONENTS_DIR}/animation/test/test_timeline.cpp"
+    "${ADA_COMPONENTS_DIR}/animation/test/test_timing.cpp"
     "${ADA_COMPONENTS_DIR}/animation/test/test_fade.cpp"
     "${ADA_COMPONENTS_DIR}/light/test/test_parameter.cpp"
     "${ADA_COMPONENTS_DIR}/light/test/test_profile.cpp"

@@ -4,12 +4,12 @@
 
 #include "animation/easing_cache.hpp"
 #include "animation/interpolation.hpp"
-#include "animation/timeline.hpp"
+#include "animation/timing.hpp"
 
 namespace animation {
 
 struct Fade {
-  Timeline timeline{};
+  Timing timing{};
   std::uint16_t from{};
   std::uint16_t to{};
 
@@ -21,10 +21,10 @@ struct Fade {
 
   [[nodiscard]] constexpr std::uint16_t
   ValueAt(Timestamp now, EasingCache& cache) const noexcept {
-    if (timeline.IsFinished(now)) {
+    if (timing.IsFinished(now)) {
       return to;
     }
-    return Interpolate(from, to, timeline.FactorAt(now, cache));
+    return Interpolate(from, to, timing.FactorAt(now, cache));
   }
 };
 

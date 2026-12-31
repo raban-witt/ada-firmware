@@ -5,13 +5,13 @@
 
 #include "animation/easing_cache.hpp"
 #include "animation/interpolation.hpp"
-#include "animation/timeline.hpp"
+#include "animation/timing.hpp"
 #include "control/value_source.hpp"
 
 namespace control {
 
 struct ActiveTransition {
-  animation::Timeline timeline{};
+  animation::Timing timing{};
   ValueSource from{};
   ValueSource to{};
 
@@ -20,11 +20,11 @@ struct ActiveTransition {
     const SignalLookup auto& lookup,
     animation::EasingCache& cache
   ) const noexcept {
-    if (timeline.IsFinished(now)) {
+    if (timing.IsFinished(now)) {
       return to.ValueAt(lookup, cache);
     }
 
-    if (now <= timeline.start) {
+    if (now <= timing.start) {
       return from.ValueAt(lookup, cache);
     }
 
@@ -41,7 +41,7 @@ struct ActiveTransition {
     return animation::Interpolate(
       *from_value,
       *to_value,
-      timeline.FactorAt(now, cache)
+      timing.FactorAt(now, cache)
     );
   }
 };
