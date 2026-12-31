@@ -14,6 +14,7 @@ namespace tests {
 [[nodiscard]] int RunActiveTransitionTests();
 [[nodiscard]] int RunSignalStoreTests();
 [[nodiscard]] int RunParameterStateTests();
+[[nodiscard]] int RunProfileEngineTests();
 [[nodiscard]] int RunEngineTests();
 [[nodiscard]] int RunSerializationTests();
 [[nodiscard]] int RunHeaderTests();

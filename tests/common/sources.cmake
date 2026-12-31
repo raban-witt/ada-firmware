@@ -22,6 +22,7 @@ set(ADA_TEST_SOURCES
     "${ADA_COMPONENTS_DIR}/control/test/test_signal_store.cpp"
     "${ADA_COMPONENTS_DIR}/control/test/test_parameter_state.cpp"
     "${ADA_COMPONENTS_DIR}/control/test/test_profile.cpp"
+    "${ADA_COMPONENTS_DIR}/control/test/test_profile_engine.cpp"
     "${ADA_COMPONENTS_DIR}/light/test/test_engine.cpp"
     "${ADA_COMPONENTS_DIR}/protocol/test/test_serialization.cpp"
     "${ADA_COMPONENTS_DIR}/protocol/test/test_header.cpp"
