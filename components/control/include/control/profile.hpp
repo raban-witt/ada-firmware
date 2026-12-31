@@ -7,6 +7,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "control/bitmask.hpp"
 #include "control/parameter_descriptor.hpp"
 
 namespace control {
@@ -23,7 +24,7 @@ inline constexpr bool kConstantOf = std::same_as<decltype(Value), Expected>;
 
 template <typename T>
 concept ProfileStructure =
-  Parameter<typename T::Parameter> && State<typename T::State> &&
+  Bitmask<typename T::Parameter> && State<typename T::State> &&
   kConstantOf<ParameterTable<T>, T::kParameters>;
 
 template <ProfileStructure T>
@@ -58,7 +59,7 @@ template <ProfileStructure T>
       return false;
     }
 
-    if (descriptor.member == nullptr) {
+    if (descriptor.member == nullptr || !IsValidMask(descriptor.operations)) {
       return false;
     }
 

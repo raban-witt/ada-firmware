@@ -3,6 +3,7 @@
 #include <concepts>
 #include <cstddef>
 
+#include "control/operation.hpp"
 #include "control/profile.hpp"
 #include "light/parameter.hpp"
 #include "light/state.hpp"
@@ -22,7 +23,9 @@ constexpr auto& kTable = light::Profile::kParameters;
 static_assert(kTable.size() == 6);
 
 constexpr bool Maps(std::size_t index, Parameter parameter, auto member) {
-  return kTable[index].parameter == parameter && kTable[index].member == member;
+  return kTable[index].parameter == parameter &&
+         kTable[index].member == member &&
+         kTable[index].operations == control::Operation::All;
 }
 
 static_assert(Maps(0, Parameter::Red, &State::red));

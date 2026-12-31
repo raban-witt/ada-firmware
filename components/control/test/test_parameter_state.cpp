@@ -166,6 +166,30 @@ void TestExplicitStartOverridesLiveBlendSnapshot() {
   TEST_ASSERT_EQUAL_UINT16(1000, f.ValueAt(100));
 }
 
+void TestResetStopsLiveBlend() {
+  Fixture f;
+  f.Signal(1, 100, 0);
+  f.Apply(Live(1, 100), 0);
+  TEST_ASSERT_TRUE(f.parameter.IsAnimating(50));
+
+  f.parameter.Reset(321);
+  TEST_ASSERT_FALSE(f.parameter.IsAnimating(50));
+  TEST_ASSERT_EQUAL_UINT16(321, f.ValueAt(50));
+  f.Signal(1, 0, 60);
+  TEST_ASSERT_EQUAL_UINT16(321, f.ValueAt(100));
+}
+
+void TestResetCancelsWait() {
+  Fixture f;
+  f.Apply(Live(1, 100), 0);
+  f.parameter.Reset(456);
+  TEST_ASSERT_EQUAL_UINT16(456, f.ValueAt(10));
+
+  f.Signal(1, 100, 20);
+  TEST_ASSERT_FALSE(f.parameter.IsAnimating(20));
+  TEST_ASSERT_EQUAL_UINT16(456, f.ValueAt(100));
+}
+
 void TestSetCancelsWait() {
   Fixture f;
   f.Apply(Live(1, 100), 0);
@@ -190,6 +214,8 @@ int RunParameterStateTests() {
   RUN_TEST(TestHoldCancelsWaitAndFreezesCurrentSource);
   RUN_TEST(TestHoldFreezesLiveBlendWithoutPriorFrame);
   RUN_TEST(TestExplicitStartOverridesLiveBlendSnapshot);
+  RUN_TEST(TestResetStopsLiveBlend);
+  RUN_TEST(TestResetCancelsWait);
   RUN_TEST(TestSetCancelsWait);
 
   return UNITY_END();

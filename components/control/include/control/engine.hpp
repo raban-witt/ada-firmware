@@ -7,8 +7,8 @@
 #include "animation/easing.hpp"
 #include "animation/easing_cache.hpp"
 #include "animation/timeline.hpp"
+#include "control/bitmask.hpp"
 #include "control/live_mapping.hpp"
-#include "control/parameter.hpp"
 #include "control/parameter_state.hpp"
 #include "control/profile.hpp"
 #include "control/signal_store.hpp"
@@ -23,16 +23,24 @@ class Engine {
 
  public:
   constexpr Engine() noexcept {
-    Set(Parameter::All, State{});
+    // Defaults apply even to parameters that do not accept Set commands.
+    const State defaults{};
+    for (auto&& [parameter, descriptor] :
+         std::views::zip(parameters_, P::kParameters)) {
+      parameter.Reset(defaults.*descriptor.member);
+    }
   }
 
-  constexpr void Set(Parameter mask, const State& state) noexcept {
+  constexpr bool Set(Parameter mask, const State& state) noexcept {
     Update<P> update{};
-    update.Set(mask, state);
+    if (!update.Set(mask, state)) {
+      return false;
+    }
     Apply(update, 0);
+    return true;
   }
 
-  constexpr void To(
+  constexpr bool To(
     Parameter mask,
     const State& to,
     animation::Duration duration,
@@ -40,11 +48,14 @@ class Engine {
     animation::Timestamp now
   ) noexcept {
     Update<P> update{};
-    update.To(mask, to, duration, easing);
+    if (!update.To(mask, to, duration, easing)) {
+      return false;
+    }
     Apply(update, now);
+    return true;
   }
 
-  constexpr void FromTo(
+  constexpr bool FromTo(
     Parameter mask,
     const State& from,
     const State& to,
@@ -53,8 +64,11 @@ class Engine {
     animation::Timestamp now
   ) noexcept {
     Update<P> update{};
-    update.FromTo(mask, from, to, duration, easing);
+    if (!update.FromTo(mask, from, to, duration, easing)) {
+      return false;
+    }
     Apply(update, now);
+    return true;
   }
 
   constexpr void

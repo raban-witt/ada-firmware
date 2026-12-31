@@ -157,7 +157,9 @@ struct DecodedUpdate {
         return std::nullopt;
       }
     }
-    update.Assign(detail::kParameterOrder[i], value);
+    if (!update.Assign(detail::kParameterOrder[i], value)) {
+      return std::nullopt;
+    }
   }
   return DecodedUpdate{update, offset};
 }

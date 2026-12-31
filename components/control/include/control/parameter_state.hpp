@@ -17,6 +17,11 @@ namespace control {
 
 class ParameterState {
  public:
+  constexpr void Reset(std::uint16_t value) noexcept {
+    transition_ = ActiveTransition{.to = ValueSource{value}};
+    waiting_for_.reset();
+  }
+
   constexpr void Apply(
     const Instruction& instruction,
     animation::Timestamp now,
@@ -74,11 +79,6 @@ class ParameterState {
     };
   }
 
-  constexpr void Set(std::uint16_t value) noexcept {
-    transition_ = ActiveTransition{.to = ValueSource{value}};
-    waiting_for_.reset();
-  }
-
   [[nodiscard]] constexpr ValueSource CurrentSource(
     animation::Timestamp now,
     const SignalLookup auto& lookup,
@@ -103,7 +103,7 @@ class ParameterState {
     animation::EasingCache& cache
   ) noexcept {
     if (value.duration == 0) {
-      Set(value.to);
+      Reset(value.to);
       return;
     }
 
@@ -140,7 +140,7 @@ class ParameterState {
     const SignalLookup auto& lookup,
     animation::EasingCache& cache
   ) noexcept {
-    Set(ValueAt(now, lookup, cache));
+    Reset(ValueAt(now, lookup, cache));
   }
 
   ActiveTransition transition_{};

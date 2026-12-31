@@ -5,10 +5,14 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "control/bitmask.hpp"
+#include "control/operation.hpp"
 #include "control/parameter_descriptor.hpp"
 
 namespace tests {
 namespace {
+
+using control::Operation;
 
 enum class Channel : std::uint8_t { None = 0, A = 1, B = 2, All = 3 };
 enum Unscoped : unsigned { None, All };
@@ -18,14 +22,15 @@ enum class Character : char16_t { None, All };
 enum class MissingNone : unsigned { All };
 enum class MissingAll : unsigned { None };
 
-static_assert(control::Parameter<Channel>);
-static_assert(!control::Parameter<int>);
-static_assert(!control::Parameter<Unscoped>);
-static_assert(!control::Parameter<Signed>);
-static_assert(!control::Parameter<Boolean>);
-static_assert(!control::Parameter<Character>);
-static_assert(!control::Parameter<MissingNone>);
-static_assert(!control::Parameter<MissingAll>);
+static_assert(control::Bitmask<Channel>);
+static_assert(control::Bitmask<Operation>);
+static_assert(!control::Bitmask<int>);
+static_assert(!control::Bitmask<Unscoped>);
+static_assert(!control::Bitmask<Signed>);
+static_assert(!control::Bitmask<Boolean>);
+static_assert(!control::Bitmask<Character>);
+static_assert(!control::Bitmask<MissingNone>);
+static_assert(!control::Bitmask<MissingAll>);
 
 struct Values {
   std::uint16_t a{};
@@ -58,8 +63,8 @@ struct Types {
 // A profile need not expose a Descriptor alias.
 struct Pair : Types {
   static constexpr std::array kParameters{
-    Entry{Channel::A, &Values::a},
-    Entry{Channel::B, &Values::b},
+    Entry{Channel::A, &Values::a, Operation::Set},
+    Entry{Channel::B, &Values::b, Operation::Set},
   };
 };
 
@@ -89,11 +94,27 @@ struct ModifiedPair : Types {
 
 constexpr auto kA = Pair::kParameters[0];
 constexpr auto kB = Pair::kParameters[1];
-using SwappedBits =
-  ModifiedPair<Entry{Channel::B, &Values::a}, Entry{Channel::A, &Values::b}>;
-using CombinedBits = ModifiedPair<kA, Entry{Channel::All, &Values::b}>;
-using NullMember = ModifiedPair<Entry{Channel::A, nullptr}, kB>;
-using RepeatedMember = ModifiedPair<kA, Entry{Channel::B, &Values::a}>;
+
+static_assert(kA.Supports(Operation::Set));
+static_assert(!kA.Supports(Operation::None));
+static_assert(!kA.Supports(Operation::Set | Operation::Fade));
+
+using MissingOperations = ModifiedPair<Entry{Channel::A, &Values::a}, kB>;
+constexpr auto kUnknown = static_cast<Operation>(0x80);
+using UnknownOperations =
+  ModifiedPair<Entry{Channel::A, &Values::a, Operation::Set | kUnknown}, kB>;
+
+static_assert(!control::Profile<MissingOperations>);
+static_assert(!control::Profile<UnknownOperations>);
+
+using SwappedBits = ModifiedPair<
+  Entry{Channel::B, &Values::a, Operation::Set},
+  Entry{Channel::A, &Values::b, Operation::Set}>;
+using CombinedBits =
+  ModifiedPair<kA, Entry{Channel::All, &Values::b, Operation::Set}>;
+using NullMember = ModifiedPair<Entry{Channel::A, nullptr, Operation::Set}, kB>;
+using RepeatedMember =
+  ModifiedPair<kA, Entry{Channel::B, &Values::a, Operation::Set}>;
 
 static_assert(!control::Profile<SwappedBits>);
 static_assert(!control::Profile<CombinedBits>);
@@ -119,7 +140,8 @@ struct BankProfile {
   static constexpr auto kParameters = [] {
     std::array<control::ParameterDescriptor<Parameter, State>, N> table{};
     for (std::size_t i{}; i < N; ++i) {
-      table[i] = {static_cast<Parameter>(std::uint32_t{1} << i), kFields[i]};
+      const auto bit = static_cast<Parameter>(std::uint32_t{1} << i);
+      table[i] = {bit, kFields[i], Operation::Set};
     }
     return table;
   }();

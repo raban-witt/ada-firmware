@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "control/parameter.hpp"
+#include "control/bitmask.hpp"  // IWYU pragma: export
 
 namespace light {
 

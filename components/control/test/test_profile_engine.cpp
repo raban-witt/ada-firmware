@@ -4,9 +4,11 @@
 #include <unity.h>
 
 #include "animation/easing.hpp"
+#include "control/bitmask.hpp"
 #include "control/engine.hpp"
+#include "control/instruction.hpp"
 #include "control/live_mapping.hpp"
-#include "control/parameter.hpp"
+#include "control/operation.hpp"
 #include "control/parameter_descriptor.hpp"
 #include "control/profile.hpp"
 #include "control/update.hpp"
@@ -14,6 +16,8 @@
 
 namespace tests {
 namespace {
+
+using control::Operation;
 
 enum class Axis : std::uint16_t {
   None = 0,
@@ -34,8 +38,8 @@ struct AxisProfile {
   using Entry = control::ParameterDescriptor<Axis, Position>;
 
   static constexpr std::array kParameters{
-    Entry{Axis::X, &Position::x},
-    Entry{Axis::Y, &Position::y},
+    Entry{Axis::X, &Position::x, Operation::All},
+    Entry{Axis::Y, &Position::y, Operation::All},
   };
 };
 
@@ -157,6 +161,90 @@ void TestEnginesKeepSignalsAndStateIndependent() {
   TEST_ASSERT_EQUAL_UINT16(55, b.y);
 }
 
+// X accepts transitions but no direct Set. Y accepts only Set.
+struct Restricted : AxisProfile {
+  static constexpr std::array kParameters{
+    Entry{Axis::X, &Position::x, Operation::Fade | Operation::Hold},
+    Entry{Axis::Y, &Position::y, Operation::Set},
+  };
+};
+
+using RestrictedUpdate = control::Update<Restricted>;
+constexpr auto kLinear = animation::Easing::Linear;
+
+void TestMixedMaskRejectsTheWholeWrite() {
+  RestrictedUpdate update;
+  TEST_ASSERT_TRUE(update.Hold(Axis::X));
+  const auto original = update;
+
+  // X is checked first and supports the fade, but Y does not.
+  TEST_ASSERT_FALSE(update.To(Axis::All, {}, 100, kLinear));
+  TEST_ASSERT_FALSE(update.FromTo(Axis::All, {}, {}, 100, kLinear));
+  TEST_ASSERT_FALSE(update.Hold(Axis::All));
+  TEST_ASSERT_FALSE(update.Set(Axis::All, {}));
+  TEST_ASSERT_FALSE(update.Live(Axis::Y, kMapping));
+  TEST_ASSERT_FALSE(update.Set(Axis::None, {}));
+  TEST_ASSERT_FALSE(update.Set(static_cast<Axis>(0x102), {}));
+  TEST_ASSERT_TRUE(update == original);
+}
+
+void TestDirectAssignChecksEveryInstruction() {
+  RestrictedUpdate update;
+  TEST_ASSERT_FALSE(update.Assign(Axis::X, control::Transition{}));
+  TEST_ASSERT_FALSE(update.Assign(Axis::Y, control::Transition{.duration = 1}));
+  TEST_ASSERT_FALSE(update.Assign(Axis::Y, control::Hold{}));
+  TEST_ASSERT_FALSE(
+    update.Assign(Axis::X, control::LiveTransition{.mapping = kMapping})
+  );
+  TEST_ASSERT_TRUE(update.mask() == Axis::None);
+}
+
+void TestZeroDurationRequiresSet() {
+  RestrictedUpdate update;
+  TEST_ASSERT_FALSE(update.To(Axis::X, {}, 0, kLinear));
+  TEST_ASSERT_FALSE(update.FromTo(Axis::X, {}, {}, 0, kLinear));
+  TEST_ASSERT_TRUE(update.FromTo(Axis::Y, {}, {.y = 23}, 0, kLinear));
+
+  RestrictedUpdate expected;
+  TEST_ASSERT_TRUE(expected.Set(Axis::Y, {.y = 23}));
+  TEST_ASSERT_TRUE(update == expected);
+}
+
+void TestRestrictedEnginePreservesDefaultsAndRunningFade() {
+  control::Engine<Restricted> engine;
+  TEST_ASSERT_EQUAL_UINT16(100, engine.StateAt(0).x);
+  TEST_ASSERT_EQUAL_UINT16(900, engine.StateAt(0).y);
+  TEST_ASSERT_TRUE(engine.Set(Axis::Y, {.y = 42}));
+  TEST_ASSERT_TRUE(engine.To(Axis::X, {.x = 500}, 100, kLinear, 0));
+  TEST_ASSERT_FALSE(engine.Set(Axis::X, {}));
+  TEST_ASSERT_FALSE(engine.To(Axis::All, {}, 100, kLinear, 50));
+  TEST_ASSERT_FALSE(engine.FromTo(Axis::All, {}, {}, 100, kLinear, 50));
+  TEST_ASSERT_EQUAL_UINT16(300, engine.StateAt(50).x);
+  TEST_ASSERT_EQUAL_UINT16(500, engine.StateAt(100).x);
+  TEST_ASSERT_EQUAL_UINT16(42, engine.StateAt(100).y);
+}
+
+struct LiveOnly : AxisProfile {
+  static constexpr std::array kParameters{
+    Entry{Axis::X, &Position::x, Operation::Live},
+    Entry{Axis::Y, &Position::y, Operation::Set},
+  };
+};
+
+void TestTimedLiveIsIndependentOfFade() {
+  control::Update<LiveOnly> update;
+  TEST_ASSERT_TRUE(update.Live(Axis::X, kMapping, 100));
+  const auto original = update;
+  TEST_ASSERT_FALSE(update.Live(Axis::All, kMapping));
+  TEST_ASSERT_FALSE(update.To(Axis::X, {}, 100, kLinear));
+  TEST_ASSERT_FALSE(update.Live(Axis::X, {.input_max = 0}));
+  TEST_ASSERT_FALSE(update.Live(Axis::X, {.easing = animation::Easing::Count}));
+  TEST_ASSERT_FALSE(
+    update.Live(Axis::X, kMapping, 1, animation::Easing::Count)
+  );
+  TEST_ASSERT_TRUE(update == original);
+}
+
 }  // namespace
 
 int RunProfileEngineTests() {
@@ -167,6 +255,12 @@ int RunProfileEngineTests() {
   RUN_TEST(TestHoldFreezesOnlyOneAxis);
   RUN_TEST(TestLiveMappingSurvivesOtherAxisFadeUntilHold);
   RUN_TEST(TestEnginesKeepSignalsAndStateIndependent);
+
+  RUN_TEST(TestMixedMaskRejectsTheWholeWrite);
+  RUN_TEST(TestDirectAssignChecksEveryInstruction);
+  RUN_TEST(TestZeroDurationRequiresSet);
+  RUN_TEST(TestRestrictedEnginePreservesDefaultsAndRunningFade);
+  RUN_TEST(TestTimedLiveIsIndependentOfFade);
 
   return UNITY_END();
 }
