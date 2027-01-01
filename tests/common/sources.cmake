@@ -16,6 +16,7 @@ set(ADA_TEST_SOURCES
     "${ADA_COMPONENTS_DIR}/light/test/test_parameter.cpp"
     "${ADA_COMPONENTS_DIR}/light/test/test_profile.cpp"
     "${ADA_COMPONENTS_DIR}/light/test/test_update.cpp"
+    "${ADA_COMPONENTS_DIR}/control/test/test_timeline.cpp"
     "${ADA_COMPONENTS_DIR}/control/test/test_live_mapping.cpp"
     "${ADA_COMPONENTS_DIR}/control/test/test_value_source.cpp"
     "${ADA_COMPONENTS_DIR}/control/test/test_active_transition.cpp"
