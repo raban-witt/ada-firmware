@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <utility>
 #include <variant>
@@ -65,13 +64,12 @@ class Update {
   }
 
   constexpr bool Assign(Parameter mask, Instruction instruction) noexcept {
-    const auto operation = std::visit(
-      [](auto& value) { return Normalize(value); }, instruction
-    );
+    const auto operations =
+      std::visit([](auto& value) { return Normalize(value); }, instruction);
     return AssignEach(
-      mask, operation, [&instruction](auto) -> const Instruction& {
-        return instruction;
-      }
+      mask,
+      operations,
+      [&instruction](auto) -> const Instruction& { return instruction; }
     );
   }
 
@@ -88,15 +86,16 @@ class Update {
   constexpr bool operator==(const Update&) const = default;
 
  private:
-  // Index by operation bit, independent of descriptor order.
+  // Index by operation mask, including combinations of operations.
   static constexpr auto kSupportedParameters = []() consteval {
-    constexpr auto count = std::bit_width(std::to_underlying(Operation::All));
+    constexpr std::size_t count = std::to_underlying(Operation::All) + 1;
     std::array<Parameter, count> masks{};
 
-    for (std::size_t i{}; i < masks.size(); ++i) {
-      const auto operation = static_cast<Operation>(1u << i);
+    for (std::size_t i{1}; i < masks.size(); ++i) {
+      const auto operations = static_cast<Operation>(i);
+
       for (const auto& descriptor : P::kParameters) {
-        if (descriptor.Supports(operation)) {
+        if (descriptor.Supports(operations)) {
           masks[i] = masks[i] | descriptor.parameter;
         }
       }
@@ -105,25 +104,26 @@ class Update {
     return masks;
   }();
 
+  [[nodiscard]] static constexpr bool
+  Supports(Parameter mask, Operation operations) noexcept {
+    return mask != Parameter::None && IsValidMask(operations) &&
+           Contains(kSupportedParameters[std::to_underlying(operations)], mask);
+  }
+
   constexpr bool AssignEach(
     Parameter mask,
-    Operation operation,
+    Operation operations,
     const auto& make_instruction
   ) noexcept {
-    if (mask == Parameter::None || operation == Operation::None) {
+    if (!Supports(mask, operations)) {
       return false;
     }
 
-    // Normalize returns one operation bit or None. Unknown parameter bits
-    // are absent from every supported mask and reject the entire write.
-    if (!Contains(kSupportedParameters[IndexOf(operation)], mask)) {
-      return false;
-    }
+    for (std::size_t i{}; i < P::kParameters.size(); ++i) {
+      const auto& descriptor = P::kParameters[i];
 
-    for (const auto& descriptor : P::kParameters) {
       if (Contains(mask, descriptor.parameter)) {
-        instructions_[IndexOf(descriptor.parameter)] =
-          make_instruction(descriptor.member);
+        instructions_[i] = make_instruction(descriptor.member);
       }
     }
 
