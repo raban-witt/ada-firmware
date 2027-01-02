@@ -15,17 +15,27 @@ namespace {
 using protocol::Go;
 
 static_assert(protocol::Command<Go>);
-static_assert(Go::kMaxPayloadLength == 8);
 
 void TestGroupedGoPacket() {
   constexpr Go go{{0x12345678, 0xABCDEF01}};
   constexpr std::array<std::uint8_t, 12> expected{
-    0x34, 0x12, 7, 0x21, 0x78, 0x56, 0x34, 0x12, 1, 0xEF, 0xCD, 0xAB,
+    0x34,
+    0x12,
+    7,
+    0x21,
+    0x78,
+    0x56,
+    0x34,
+    0x12,
+    1,
+    0xEF,
+    0xCD,
+    0xAB,
   };
   std::array<std::uint8_t, 12> bytes{};
   const auto size{protocol::EncodePacket(bytes, 0x1234, 7, go)};
-  TEST_ASSERT_EQUAL_UINT32(12, size);
-  TEST_ASSERT_EQUAL_HEX8_ARRAY(expected.data(), bytes.data(), size);
+  TEST_ASSERT_TRUE(size == expected.size());
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(expected.data(), bytes.data(), expected.size());
   TEST_ASSERT_TRUE(Go::Decode(std::span{bytes}.subspan(4)) == go);
 }
 
@@ -49,7 +59,7 @@ void TestConflictResponseUsesRequestId() {
   const auto ack{
     protocol::EncodeResponse(0xABCD, protocol::CommandId::ResponseConflict)
   };
-  constexpr protocol::Header expected{0xCD, 0xAB, 0, 0xF3};
+  constexpr protocol::Header::Bytes expected{0xCD, 0xAB, 0, 0xF3};
   TEST_ASSERT_TRUE(ack == expected);
 }
 

@@ -7,61 +7,79 @@
 #include <span>
 
 #include "espnow/types.hpp"
+#include "light/update.hpp"
+#include "protocol/cue_key.hpp"
+#include "protocol/header.hpp"
 #include "protocol/prepare.hpp"
+#include "protocol/update.hpp"
 
 namespace espnow {
 
 struct AddressedPrepare {
-  static constexpr auto kCommandId{protocol::CommandId::AddressedPrepare};
-  static constexpr std::size_t kMaxPayloadLength{
-    kMacAddressLength + protocol::Prepare::kMaxPayloadLength
-  };
+  static constexpr auto kCommandId{protocol::CommandId::Prepare};
 
   MacAddress target{};
   protocol::Prepare prepare{};
 
   constexpr bool operator==(const AddressedPrepare&) const = default;
 
-  [[nodiscard]] constexpr std::size_t Encode(
+  [[nodiscard]] static constexpr bool Fits(
+    const light::Update& update
+  ) noexcept {
+    constexpr auto overhead{
+      protocol::Header::kLength + kMacAddressLength + protocol::CueKey::kLength
+    };
+    static_assert(overhead < kMaxPayloadSize);
+
+    const auto length{protocol::UpdateCodec::EncodedLength(update)};
+    return length != 0 && length <= kMaxPayloadSize - overhead;
+  }
+
+  [[nodiscard]] constexpr std::optional<std::size_t> Encode(
     std::span<std::uint8_t> bytes
   ) const noexcept {
     if (!IsUnicast(target) || bytes.size() < kMacAddressLength) {
-      return 0;
+      return std::nullopt;
     }
+
     const auto size{prepare.Encode(bytes.subspan<kMacAddressLength>())};
+
     if (!size) {
-      return 0;
+      return std::nullopt;
     }
+
     std::ranges::copy(target, bytes.begin());
-    return kMacAddressLength + size;
+    return kMacAddressLength + *size;
   }
 
   // Check only the envelope before queueing. Only the target may reply,
   // even when the inner Prepare is malformed.
   [[nodiscard]] static constexpr bool IsFor(
-    const MacAddress& destination, PayloadView bytes, const MacAddress& local
+    MacAddressView destination,
+    PayloadView bytes,
+    const MacAddress& local
   ) noexcept {
-    return destination == kBroadcastMac && IsUnicast(local) &&
-           bytes.size() >= kMacAddressLength &&
-           std::ranges::equal(bytes.first<kMacAddressLength>(), local);
+    return bytes.size() >= kMacAddressLength &&
+           std::ranges::equal(bytes.first<kMacAddressLength>(), local) &&
+           std::ranges::equal(destination, kBroadcastMac) && IsUnicast(local);
   }
 
-  [[nodiscard]] static constexpr std::optional<AddressedPrepare> Decode(
-    PayloadView bytes
-  ) noexcept {
+  [[nodiscard]] static constexpr bool
+  DecodeInto(PayloadView bytes, AddressedPrepare& result) noexcept {
     if (bytes.size() < kMacAddressLength) {
-      return std::nullopt;
+      return false;
     }
-    MacAddress target{};
-    std::ranges::copy(bytes.first<kMacAddressLength>(), target.begin());
-    if (!IsUnicast(target)) {
-      return std::nullopt;
+
+    std::ranges::copy(bytes.first<kMacAddressLength>(), result.target.begin());
+
+    if (!IsUnicast(result.target)) {
+      return false;
     }
-    const auto prepare{protocol::Prepare::Decode(bytes.subspan<kMacAddressLength>())};
-    if (!prepare) {
-      return std::nullopt;
-    }
-    return AddressedPrepare{target, *prepare};
+
+    return protocol::Prepare::DecodeInto(
+      bytes.subspan<kMacAddressLength>(),
+      result.prepare
+    );
   }
 };
 

@@ -10,43 +10,44 @@ namespace animation {
 using Timestamp = std::int64_t;
 using Duration = std::uint32_t;
 
-struct Timing {
-  Timestamp start{};
-  Duration duration{};
-
-  EasingFunction easing{ResolveEasing(Easing::Linear)};
-
-  [[nodiscard]] constexpr bool IsFinished(Timestamp now) const noexcept {
-    return Elapsed(now) >= duration;
+namespace timing {
+[[nodiscard]] constexpr std::uint64_t
+Elapsed(Timestamp start, Timestamp now) noexcept {
+  if (now <= start) {
+    return 0;
   }
 
-  [[nodiscard]] constexpr Duration Remaining(Timestamp now) const noexcept {
-    const auto elapsed{Elapsed(now)};
-    return elapsed >= duration ? 0 : duration - static_cast<Duration>(elapsed);
+  return static_cast<std::uint64_t>(now) - static_cast<std::uint64_t>(start);
+}
+
+[[nodiscard]] constexpr bool
+IsFinished(Timestamp start, Duration duration, Timestamp now) noexcept {
+  return Elapsed(start, now) >= duration;
+}
+
+[[nodiscard]] constexpr Duration
+Remaining(Timestamp start, Duration duration, Timestamp now) noexcept {
+  const auto elapsed{Elapsed(start, now)};
+
+  return elapsed >= duration ? 0 : duration - static_cast<Duration>(elapsed);
+}
+
+[[nodiscard]] constexpr float FactorAt(
+  std::uint64_t elapsed,
+  Duration duration,
+  Easing easing,
+  EasingCache& cache
+) noexcept {
+  if (elapsed >= duration) {
+    return 1.0f;
   }
 
-  [[nodiscard]] constexpr float
-  FactorAt(Timestamp now, EasingCache& cache) const noexcept {
-    const auto elapsed{Elapsed(now)};
-
-    if (elapsed >= duration) {
-      return 1.0f;
-    }
-
-    if (elapsed == 0) {
-      return 0.0f;
-    }
-
-    return cache.Evaluate(static_cast<Duration>(elapsed), duration, easing);
+  if (elapsed == 0) {
+    return 0.0f;
   }
 
- private:
-  [[nodiscard]] constexpr std::uint64_t Elapsed(Timestamp now) const noexcept {
-    if (now <= start) {
-      return 0;
-    }
-    return static_cast<std::uint64_t>(now) - static_cast<std::uint64_t>(start);
-  }
-};
+  return cache.Evaluate(static_cast<Duration>(elapsed), duration, easing);
+}
+}  // namespace timing
 
 }  // namespace animation

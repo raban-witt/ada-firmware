@@ -6,7 +6,10 @@
 #include <span>
 
 #include "espnow/types.hpp"
-#include "protocol/light_update.hpp"
+#include "light/parameter.hpp"
+#include "light/update.hpp"
+#include "protocol/direct.hpp"
+#include "protocol/header.hpp"
 
 namespace controller {
 
@@ -16,11 +19,14 @@ struct Direct {
   light::Update update;
 };
 
-[[nodiscard]] constexpr bool IsValid(const Direct& command) noexcept {
-  return light::IsValidMask(command.update.mask()) &&
-         (command.address == espnow::kBroadcastMac ||
-          (command.group_id == protocol::kNoGroup &&
-           espnow::IsUnicast(command.address)));
+[[nodiscard]] constexpr bool IsValid(
+  const espnow::MacAddress& address,
+  std::uint8_t group_id,
+  const light::Update& update
+) noexcept {
+  return light::IsValidMask(update.mask()) &&
+         (address == espnow::kBroadcastMac ||
+          (group_id == protocol::kNoGroup && espnow::IsUnicast(address)));
 }
 
 [[nodiscard]] constexpr std::optional<Direct> DecodeDirect(
@@ -30,13 +36,19 @@ struct Direct {
   if (bytes.size() < kPrefix) {
     return {};
   }
-  const auto light{protocol::LightUpdate::Decode(bytes.subspan(kPrefix))};
-  if (!light) {
+
+  Direct command{};
+  command.group_id = bytes[espnow::kMacAddressLength];
+  std::ranges::copy(
+    bytes.first<espnow::kMacAddressLength>(),
+    command.address.begin()
+  );
+
+  if (!protocol::Direct::DecodeInto(bytes.subspan<kPrefix>(), command.update)) {
     return {};
   }
-  Direct command{{}, bytes[espnow::kMacAddressLength], light->update};
-  std::ranges::copy(bytes.first(espnow::kMacAddressLength), command.address.begin());
-  if (!IsValid(command)) {
+
+  if (!IsValid(command.address, command.group_id, command.update)) {
     return {};
   }
   return command;

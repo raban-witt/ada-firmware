@@ -7,7 +7,9 @@
 
 #include <unity.h>
 
+#include "boundary_update.hpp"
 #include "control/instruction.hpp"
+#include "control/timeline.hpp"
 #include "controller/cue.hpp"
 #include "controller/preparation.hpp"
 #include "espnow/types.hpp"
@@ -52,13 +54,15 @@ void TestPreparedFadeMatchesManualCommand() {
   TEST_ASSERT_TRUE(update == updates::kFade);
   TEST_ASSERT_TRUE(update.mask() == light::Parameter::All);
   const auto* red{
-    std::get_if<control::Transition>(&update.instruction(light::Parameter::Red))
+    std::get_if<control::Timeline>(&update.instruction(light::Parameter::Red))
   };
-  TEST_ASSERT_TRUE(red != nullptr);
-  TEST_ASSERT_TRUE(red->from == 256);
-  TEST_ASSERT_TRUE(red->to == 0);
-  TEST_ASSERT_TRUE(red->duration == 500'000);
-  TEST_ASSERT_TRUE(red->easing == animation::Easing::Linear);
+  TEST_ASSERT_TRUE(red && red->count == 1);
+  const auto& action{red->actions.front()};
+  TEST_ASSERT_EQUAL_UINT32(0, action.start);
+  TEST_ASSERT_TRUE(action.from == 256);
+  TEST_ASSERT_TRUE(action.to == 0);
+  TEST_ASSERT_TRUE(action.duration == 500'000);
+  TEST_ASSERT_TRUE(action.easing == animation::Easing::Linear);
 }
 
 void TestNewExecutionNewKey() {
@@ -489,6 +493,8 @@ void TestInvalidListPreservesReadyCue() {
   entries[1].address = espnow::kBroadcastMac;
   TEST_ASSERT_FALSE(cue.Begin(entries));
   entries[1].address = {};
+  TEST_ASSERT_FALSE(cue.Begin(entries));
+  entries[1] = {kOther, updates::kPrepareTooLarge};
   TEST_ASSERT_FALSE(cue.Begin(entries));
   entries[1] = {kOther, {}};
   TEST_ASSERT_FALSE(cue.Begin(entries));

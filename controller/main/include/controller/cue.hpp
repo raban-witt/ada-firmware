@@ -9,6 +9,7 @@
 
 #include "controller/preparation.hpp"
 #include "controller/reply.hpp"
+#include "espnow/addressed_prepare.hpp"
 #include "espnow/types.hpp"
 #include "light/update.hpp"
 #include "protocol/prepare.hpp"
@@ -87,7 +88,7 @@ class Cue {
     for (std::size_t i{}; i < entries.size(); ++i) {
       const auto& entry{entries[i]};
       if (!espnow::IsUnicast(entry.address) ||
-          !light::IsValidMask(entry.update.mask())) {
+          !espnow::AddressedPrepare::Fits(entry.update)) {
         return false;
       }
       const auto previous{entries.first(i)};

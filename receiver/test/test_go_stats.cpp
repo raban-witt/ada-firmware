@@ -4,6 +4,7 @@
 
 #include <unity.h>
 
+#include "control/timeline.hpp"
 #include "cue_slot.hpp"
 #include "output.hpp"
 #include "stats.hpp"
@@ -22,7 +23,10 @@ constexpr protocol::CueKey kKey{5, 42};
 constexpr protocol::CueKey kNext{5, 43};
 constexpr auto kUpdate{[] {
   light::Update update;
-  update.Set(light::Parameter::Red, {.red = 42});
+  const auto timeline = control::MakeTimeline({{.to = 42}});
+  if (!update.Assign(light::Parameter::Red, timeline)) {
+    return light::Update{};
+  }
   return update;
 }()};
 

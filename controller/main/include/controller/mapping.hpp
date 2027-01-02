@@ -3,8 +3,12 @@
 #include <cstdint>
 #include <optional>
 
+#include "animation/timing.hpp"
+#include "control/timeline.hpp"
 #include "controller/midi.hpp"
 #include "espnow/types.hpp"
+#include "light/profile.hpp"
+#include "light/state.hpp"
 #include "light/update.hpp"
 
 namespace controller {
@@ -22,58 +26,53 @@ inline constexpr std::uint8_t kMicSyncNote{64};
 ) noexcept {
   constexpr animation::Duration kFadeDuration{2'000'000};  // 2 seconds
 
-  light::Update update;
+  light::State state{};
+  animation::Duration duration{};
 
   switch (note) {
     case kMicSyncNote:
-      update.Set(
-        light::Parameter::All,
-        {.white = light::kMaxIntensity, .temperature = 3000, .brightness = 0}
-      );
+      state.white = light::kMaxIntensity;
+      state.brightness = 0;
       break;
 
     case 60:
-      update.Set(
-        light::Parameter::All,
-        {.white = light::kMaxIntensity, .temperature = 3000}
-      );
+      state.white = light::kMaxIntensity;
       break;
 
     case 61:
-      update.To(
-        light::Parameter::All,
-        {.blue = light::kMaxIntensity},
-        kFadeDuration,
-        animation::Easing::Linear
-      );
+      state.blue = light::kMaxIntensity;
+      duration = kFadeDuration;
       break;
 
     case 62:
-      update.To(
-        light::Parameter::All,
-        {.red = light::kMaxIntensity},
-        kFadeDuration,
-        animation::Easing::Linear
-      );
+      state.red = light::kMaxIntensity;
+      duration = kFadeDuration;
       break;
 
     case 63:
-      update.Set(light::Parameter::All, {.green = light::kMaxIntensity});
+      state.green = light::kMaxIntensity;
       break;
 
     case 65:
-      update.Set(
-        light::Parameter::All,
-        {.white = light::kMaxIntensity, .temperature = 6500}
-      );
+      state.white = light::kMaxIntensity;
+      state.temperature = 6500;
       break;
 
     case 66:
-      update.Set(light::Parameter::All, {});
       break;
 
     default:
       return std::nullopt;
+  }
+
+  light::Update update{};
+  for (const auto& descriptor : light::Profile::kParameters) {
+    const auto timeline = control::MakeTimeline({
+      {.duration = duration, .to = state.*descriptor.member},
+    });
+    if (!update.Assign(descriptor.parameter, timeline)) {
+      return std::nullopt;
+    }
   }
 
   return update;
@@ -86,8 +85,11 @@ inline constexpr std::uint8_t kMicSyncNote{64};
     pitch_bend * light::kMaxIntensity / midi::kMaxPitchBend
   )};
 
-  light::Update update;
-  update.Set(light::Parameter::Brightness, {.brightness = brightness});
+  light::Update update{};
+  const auto timeline = control::MakeTimeline({{.to = brightness}});
+  if (!update.Assign(light::Parameter::Brightness, timeline)) {
+    return {};
+  }
   return update;
 }
 }  // namespace controller

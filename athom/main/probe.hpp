@@ -9,7 +9,8 @@
 
 #include "light/state.hpp"
 #include "athom/output.hpp"
-#include "protocol/get.hpp"
+#include "protocol/header.hpp"
+#include "protocol/ping.hpp"
 
 namespace probe {
 
@@ -44,17 +45,17 @@ enum class Event { Ignore, Ping, Red };
 
 [[nodiscard]] constexpr Event
 Decode(std::span<const std::uint8_t> bytes) noexcept {
-  if (bytes.size() < protocol::kHeaderLength) {
+  if (bytes.size() < protocol::Header::kLength) {
     return Event::Ignore;
   }
   const auto header{
-    protocol::DecodeHeader(bytes.first<protocol::kHeaderLength>())
+    protocol::Header::Decode(bytes.first<protocol::Header::kLength>())
   };
   if (!header || header->group_id != protocol::kNoGroup) {
     return Event::Ignore;
   }
 
-  const auto data{bytes.subspan(protocol::kHeaderLength)};
+  const auto data{bytes.subspan(protocol::Header::kLength)};
   if (header->command_id == protocol::CommandId::Ping &&
       header->packet_id == kPingId && protocol::Ping::Decode(data)) {
     return Event::Ping;

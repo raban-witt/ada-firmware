@@ -6,7 +6,6 @@
 #include <variant>
 
 #include "controller/cue.hpp"
-#include "controller/direct.hpp"
 #include "controller/mapping.hpp"
 #include "controller/midi.hpp"
 #include "controller/radio.hpp"
@@ -122,13 +121,9 @@ class Application {
   }
 
   [[nodiscard]] bool SendDirect(const light::Update& update) {
-    const Direct command{
-      .address = kAthom,
-      .group_id = protocol::kNoGroup,
-      .update = update
+    const auto send_result{
+      Policy::Radio::Send(kAthom, protocol::kNoGroup, update)
     };
-
-    const auto send_result{Policy::Radio::Send(command)};
 
     // A Prepare ACK may have arrived during the synchronous Direct send.
     ProcessReplies();
@@ -179,7 +174,7 @@ class Application {
 
     if (result) {
       cue_.Sent(*result, Policy::Now());
-    } else if (result.error() == SendError::Fault) {
+    } else if (result.error() != SendError::Retryable) {
       cue_.Fail();
       return midi::WaitMode::Blocking;
     }

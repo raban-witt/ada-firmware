@@ -89,5 +89,24 @@ static_assert(MakeTimeline({{.start = kMax - 1, .duration = 1}}).IsValid());
 static_assert(MakeTimeline({{.start = kMax}}).IsValid());
 static_assert(!MakeTimeline({{.start = kMax - 1, .duration = 2}}).IsValid());
 
+constexpr auto kScheduled = MakeTimeline({
+  {.start = 10, .to = 1},
+  {.start = 10, .duration = 20, .to = 2},
+  {.start = 50, .to = 3},
+});
+static_assert(kScheduled.IsValid());
+static_assert(kScheduled.Duration() == 50);
+static_assert(!kScheduled.ActionIndexAt(9));
+static_assert(kScheduled.ActionIndexAt(10) == 1);
+static_assert(kScheduled.ActionIndexAt(49) == 1);
+static_assert(kScheduled.ActionIndexAt(50) == 2);
+static_assert(kScheduled.ActionIndexAt(kMax) == 2);
+static_assert(kScheduled.RequiresInitialValue());
+static_assert(!kInstant.RequiresInitialValue());
+static_assert(MakeTimeline({{.duration = 1}}).RequiresInitialValue());
+static_assert(!MakeTimeline({{.duration = 1, .from = 0}}).RequiresInitialValue());
+static_assert(MakeTimeline({kFromTo}).RequiresInitialValue());
+static_assert(MakeTimeline({kFromTo}).Duration() == 400);
+
 }  // namespace
 }  // namespace tests

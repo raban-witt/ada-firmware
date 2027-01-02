@@ -44,9 +44,7 @@ struct LiveMapping {
     assert(IsValid());
     const SignalValue value{std::clamp(input, input_min, input_max)};
     const auto factor{cache.Evaluate(
-      value - input_min,
-      input_max - input_min,
-      animation::ResolveEasing(easing)
+      value - input_min, input_max - input_min, easing
     )};
     return animation::Interpolate(from, to, factor);
   }

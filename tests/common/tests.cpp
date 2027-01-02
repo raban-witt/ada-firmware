@@ -13,12 +13,10 @@ int RunAll() {
   failures += RunEasingCacheTests();
   failures += RunInterpolationTests();
   failures += RunTimingTests();
-  failures += RunFadeTests();
   failures += RunParameterTests();
   failures += RunUpdateTests();
   failures += RunLiveMappingTests();
   failures += RunValueSourceTests();
-  failures += RunActiveTransitionTests();
   failures += RunSignalStoreTests();
   failures += RunParameterStateTests();
   failures += RunProfileEngineTests();
@@ -29,7 +27,7 @@ int RunAll() {
   failures += RunPingTests();
   failures += RunResponseTests();
   failures += RunLightStateTests();
-  failures += RunLightUpdateTests();
+  failures += RunUpdateCodecTests();
   failures += RunPrepareTests();
   failures += RunGoTests();
   failures += RunCueSlotTests();

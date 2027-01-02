@@ -71,12 +71,17 @@ void Receive(
   const std::uint8_t* data,
   int len
 ) noexcept {
-  Reception event{};
-  event.time = esp_timer_get_time();
-  if (espnow::CopyReceivedPacket(info, data, len, event.packet) &&
-      event.packet.destination == espnow::kBroadcastMac) {
-    (void)packets.Send(event);
+  const auto received_at{esp_timer_get_time()};
+  const auto packet{espnow::ReceivedPacketView::Create(info, data, len)};
+
+  if (!packet ||
+      !std::ranges::equal(packet->destination(), espnow::kBroadcastMac)) {
+    return;
   }
+
+  Reception event{.packet = {}, .time = received_at};
+  packet->CopyTo(event.packet);
+  (void)packets.Send(event);
 }
 
 [[nodiscard]] bool Reply(const espnow::MacAddress& source) {

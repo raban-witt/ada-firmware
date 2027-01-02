@@ -3,11 +3,11 @@
 #include <algorithm>
 #include <atomic>
 #include <cassert>
-#include <cstdint>
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <optional>
-#include <span>
+#include <tuple>
 
 #include <esp_check.h>
 #include <esp_log.h>
@@ -25,6 +25,7 @@
 #include "groups/storage.hpp"
 #include "output.hpp"
 #include "protocol.hpp"
+#include "protocol/direct.hpp"
 #include "queue.hpp"
 #include "reply_sender.hpp"
 #include "stats_store.hpp"
@@ -35,6 +36,8 @@ namespace {
 
 constexpr char kTag[]{"Application"};
 
+using protocol::CommandId;
+using protocol::Header;
 using receiver::ReplyError;
 using receiver::ReplyResult;
 
@@ -45,6 +48,7 @@ using receiver::StatsStore;
 
 struct Reception {
   espnow::ReceivedPacket packet;
+  Header header;
   timing::LocalTime received_at;
 };
 
@@ -70,35 +74,41 @@ void HandleReceivedPacket(
   // Local callback entry, before filtering, copying and queueing.
   const auto received_at{timing::Now()};
 
-  if (!data || len < static_cast<int>(protocol::kHeaderLength)) {
+  const auto packet{espnow::ReceivedPacketView::Create(info, data, len)};
+
+  if (!packet || packet->payload().size() < Header::kLength) {
     return;
   }
 
-  const auto header{protocol::DecodeHeader(
-    protocol::HeaderView{data, protocol::kHeaderLength}
-  )};
-  if (!header || (header->group_id != protocol::kNoGroup &&
-                  !membership.Contains(header->group_id))) {
+  const auto header{Header::Decode(packet->payload().first<Header::kLength>())};
+
+  if (!header || protocol::IsResponse(header->command_id)) {
     return;
   }
 
-  Reception reception{.packet = {}, .received_at = received_at};
-
-  if (!espnow::CopyReceivedPacket(info, data, len, reception.packet)) {
+  if (header->group_id != protocol::kNoGroup &&
+      !membership.Contains(header->group_id)) {
     return;
   }
 
-  const auto& packet{reception.packet};
-  const bool prepare{header->command_id == protocol::CommandId::AddressedPrepare};
-  if (prepare &&
-      !espnow::AddressedPrepare::IsFor(
-        packet.destination, packet.payload().subspan<protocol::kHeaderLength>(),
-        local_address
-      )) {
+  const bool prepare{header->command_id == CommandId::Prepare};
+
+  if (prepare && !espnow::AddressedPrepare::IsFor(
+                   packet->destination(),
+                   packet->payload().subspan<Header::kLength>(),
+                   local_address
+                 )) {
     return;
   }
 
-  const bool go{header->command_id == protocol::CommandId::Go};
+  Reception reception{
+    .packet = {},
+    .header = *header,
+    .received_at = received_at,
+  };
+  packet->CopyTo(reception.packet);
+
+  const bool go{header->command_id == CommandId::Go};
   if (prepare) {
     std::optional<std::int8_t> dbm;
     if (info->rx_ctrl) {
@@ -137,9 +147,12 @@ void HandleSentPacket(
   assert(result == pdPASS);
 }
 
-[[nodiscard]] ReplyResult WaitForCallback(std::chrono::milliseconds timeout) noexcept {
+[[nodiscard]] ReplyResult WaitForCallback(
+  std::chrono::milliseconds timeout
+) noexcept {
   std::uint32_t status{};
-  if (xTaskNotifyWait(0, 0, &status, pdMS_TO_TICKS(timeout.count())) != pdTRUE) {
+  if (xTaskNotifyWait(0, 0, &status, pdMS_TO_TICKS(timeout.count())) !=
+      pdTRUE) {
     return std::unexpected{ReplyError::Timeout};
   }
   if (status != ESP_NOW_SEND_SUCCESS) {
@@ -151,7 +164,7 @@ void HandleSentPacket(
 ReplyResult SubmitResponse(
   espnow::MacAddressView source,
   protocol::PacketId id,
-  protocol::CommandId status
+  CommandId status
 ) noexcept {
   if (!esp_now_is_peer_exist(source.data())) {
     esp_now_peer_info_t peer{};
@@ -170,7 +183,9 @@ ReplyResult SubmitResponse(
   }
 
   const auto response{protocol::EncodeResponse(id, status)};
-  const auto result{esp_now_send(source.data(), response.data(), response.size())};
+  const auto result{
+    esp_now_send(source.data(), response.data(), response.size())
+  };
   if (result != ESP_OK) {
     ESP_LOGE(kTag, "Send failed: %s", esp_err_to_name(result));
     return std::unexpected{ReplyError::Send};
@@ -181,39 +196,36 @@ ReplyResult SubmitResponse(
 ReplyResult SendResponse(
   espnow::MacAddressView source,
   protocol::PacketId id,
-  protocol::CommandId status
+  CommandId status
 ) {
   const auto result{reply_sender.Send(
-    [&] { return SubmitResponse(source, id, status); }, WaitForCallback
+    [&] { return SubmitResponse(source, id, status); },
+    WaitForCallback
   )};
   if (result == std::unexpected{ReplyError::Timeout}) {
-    ESP_LOGE(kTag, "Send callback missing. Replies suspended until callback or reset");
+    ESP_LOGE(
+      kTag,
+      "Send callback missing. Replies suspended until callback or reset"
+    );
   } else if (result == std::unexpected{ReplyError::Delivery}) {
     ESP_LOGE(kTag, "Response delivery failed");
   }
   return result;
 }
 
-void HandleOutputCommand(
-  const Reception& reception,
-  protocol::PacketId id,
-  espnow::PayloadView payload
-) {
-  const auto command{protocol::LightUpdate::Decode(payload)};
-
-  if (!command) {
-    SendResponse(
+void HandleDirect(const Reception& reception, espnow::PayloadView payload) {
+  output::ReceivedUpdate received{};
+  received.received_at = reception.received_at;
+  if (!protocol::Direct::DecodeInto(payload, received.update)) {
+    std::ignore = SendResponse(
       reception.packet.source,
-      id,
-      protocol::CommandId::ResponseInvalidPayload
+      reception.header.packet_id,
+      CommandId::ResponseInvalidPayload
     );
     return;
   }
 
-  if (!output::Submit({
-        .update = command->update,
-        .received_at = reception.received_at,
-      })) {
+  if (!output::Submit(received)) {
     ESP_LOGW(kTag, "Output queue full, dropped update");
   }
 }
@@ -222,47 +234,51 @@ void HandleOutputCommand(
 receiver::CueSlot cue_slot;
 std::optional<espnow::MacAddress> cue_controller;
 
-void HandlePrepare(
-  const Reception& reception,
-  const protocol::HeaderDescriptor& header,
-  espnow::PayloadView payload
-) {
-  using protocol::CommandId;
+void HandlePrepare(const Reception& reception, espnow::PayloadView payload) {
   using receiver::PrepareResult;
   const auto started{timing::Now()};
   const auto& packet{reception.packet};
-  // HandleReceivedPacket already checked the broadcast and target MAC.
-  const auto reply{[&](CommandId status, PrepareResult result = PrepareResult::Conflict) {
-    const auto processed{timing::Now()};
-    StatsStore::Update([&](Stats& stats) {
-      receiver::RecordPrepare(
-        stats.prepare, result, started - reception.received_at, processed - started
-      );
-    });
+  const auto& header{reception.header};
 
-    const auto sending{timing::Now()};
-    const auto outcome{SendResponse(packet.source, header.packet_id, status)};
-    const auto elapsed{timing::Now() - sending};
-    StatsStore::Update([&](Stats& stats) {
-      receiver::RecordReply(stats.prepare, outcome, elapsed);
-    });
-  }};
+  // HandleReceivedPacket already checked the broadcast and target MAC.
+  const auto reply{
+    [&](CommandId status, PrepareResult result = PrepareResult::Conflict) {
+      const auto processed{timing::Now()};
+      StatsStore::Update([&](Stats& stats) {
+        receiver::RecordPrepare(
+          stats.prepare,
+          result,
+          started - reception.received_at,
+          processed - started
+        );
+      });
+
+      const auto sending{timing::Now()};
+      const auto outcome{SendResponse(packet.source, header.packet_id, status)};
+      const auto elapsed{timing::Now() - sending};
+      StatsStore::Update([&](Stats& stats) {
+        receiver::RecordReply(stats.prepare, outcome, elapsed);
+      });
+    }
+  };
   if (header.group_id != protocol::kNoGroup) {
     reply(CommandId::ResponseUnsupported);
     return;
   }
 
-  const auto command{espnow::AddressedPrepare::Decode(payload)};
-  if (!command) {
+  espnow::AddressedPrepare command{};
+
+  if (!espnow::AddressedPrepare::DecodeInto(payload, command)) {
     reply(CommandId::ResponseInvalidPayload);
     return;
   }
+
   if (cue_controller && *cue_controller != packet.source) {
     reply(CommandId::ResponseConflict);
     return;
   }
 
-  const auto& prepare{command->prepare};
+  const auto& prepare{command.prepare};
   const auto result{cue_slot.Prepare(prepare.key, prepare.update)};
   if (result == receiver::PrepareResult::Conflict) {
     reply(CommandId::ResponseConflict);
@@ -272,18 +288,18 @@ void HandlePrepare(
   reply(CommandId::ResponseOk, result);
 }
 
-void HandleGo(
-  const Reception& reception,
-  espnow::PayloadView payload
-) {
+void HandleGo(const Reception& reception, espnow::PayloadView payload) {
   const auto command{protocol::Go::Decode(payload)};
-  if (!command || (cue_controller && *cue_controller != reception.packet.source)) {
+  if (!command ||
+      (cue_controller && *cue_controller != reception.packet.source)) {
     StatsStore::Update([](Stats& stats) { ++stats.go.rejected; });
     return;
   }
   // With no accepted Prepare the slot is empty, even for a valid GO.
   const auto result{receiver::DispatchGo(
-    cue_slot, command->key, [&](const light::Update& update) {
+    cue_slot,
+    command->key,
+    [&](const light::Update& update) {
       return output::Submit({update, reception.received_at, command->key});
     }
   )};
@@ -298,42 +314,26 @@ void HandleGo(
 }
 
 void ProcessReceivedPacket(const Reception& reception) {
-  using protocol::CommandId;
-
   const auto& packet{reception.packet};
-  const auto bytes{packet.payload()};
+  const auto& header{reception.header};
+  const auto payload{packet.payload().subspan<Header::kLength>()};
 
-  if (bytes.size() < protocol::kHeaderLength) {
-    return;
-  }
-
-  const auto header{
-    protocol::DecodeHeader(bytes.first<protocol::kHeaderLength>())
-  };
-
-  if (!header) {
-    return;
-  }
-
-  const auto payload{bytes.subspan<protocol::kHeaderLength>()};
-  const auto id{header->packet_id};
-
-  switch (header->command_id) {
+  switch (header.command_id) {
     case CommandId::Ping:
       SendResponse(
         packet.source,
-        id,
+        header.packet_id,
         protocol::Ping::Decode(payload) ? CommandId::ResponseOk
                                         : CommandId::ResponseInvalidPayload
       );
       break;
 
-    case CommandId::LightUpdate:
-      HandleOutputCommand(reception, id, payload);
+    case CommandId::Direct:
+      HandleDirect(reception, payload);
       break;
 
-    case CommandId::AddressedPrepare:
-      HandlePrepare(reception, *header, payload);
+    case CommandId::Prepare:
+      HandlePrepare(reception, payload);
       break;
 
     case CommandId::Go:
@@ -343,7 +343,11 @@ void ProcessReceivedPacket(const Reception& reception) {
     case CommandId::GetState:
     case CommandId::GetConfig:
     case CommandId::GetInfo:
-      SendResponse(packet.source, id, CommandId::ResponseUnsupported);
+      SendResponse(
+        packet.source,
+        header.packet_id,
+        CommandId::ResponseUnsupported
+      );
       break;
 
     default:
@@ -398,8 +402,8 @@ esp_err_t Start() {
   membership = *result;
 
 #if defined(ADA_RECEIVER_ATHOM)
-  // The maintenance AP already owns the event loop and sets the ESP-NOW channel.
-  // Replies use unicast peers added on demand by SendResponse().
+  // The maintenance AP already owns the event loop and sets the ESP-NOW
+  // channel. Replies use unicast peers added on demand by SendResponse().
   ESP_RETURN_ON_ERROR(esp_now_init(), kTag, "ESP-NOW init failed");
 #else
   ESP_RETURN_ON_ERROR(esp_netif_init(), kTag, "Network init failed");
@@ -408,12 +412,16 @@ esp_err_t Start() {
 #endif
 
   ESP_RETURN_ON_ERROR(
-    esp_wifi_get_mac(kInterface, local_address.data()), kTag, "Cannot read receiver MAC"
+    esp_wifi_get_mac(kInterface, local_address.data()),
+    kTag,
+    "Cannot read receiver MAC"
   );
   ESP_RETURN_ON_ERROR(rx_queue.Init(), kTag, "RX queue init failed");
 
   ESP_RETURN_ON_ERROR(
-    esp_now_register_send_cb(HandleSentPacket), kTag, "Send callback setup failed"
+    esp_now_register_send_cb(HandleSentPacket),
+    kTag,
+    "Send callback setup failed"
   );
 
   if (xTaskCreatePinnedToCore(

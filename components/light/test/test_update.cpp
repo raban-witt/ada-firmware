@@ -7,8 +7,10 @@
 
 #include "control/instruction.hpp"
 #include "control/live_mapping.hpp"
+#include "control/timeline.hpp"
 #include "light/engine.hpp"
 #include "light/update.hpp"
+#include "light_fixture.hpp"
 #include "tests.hpp"
 
 namespace tests {
@@ -27,7 +29,7 @@ constexpr animation::Duration kSecond{1'000'000};
 
 void CheckSet(const Update& update, Parameter parameter, std::uint16_t value) {
   TEST_ASSERT_TRUE(light::Contains(update.mask(), parameter));
-  const control::Transition expected{.to = value};
+  const auto expected = control::MakeTimeline({{.to = value}});
   TEST_ASSERT_TRUE(
     update.instruction(parameter) == control::Instruction{expected}
   );
@@ -35,7 +37,7 @@ void CheckSet(const Update& update, Parameter parameter, std::uint16_t value) {
 
 void TestGetByParameter() {
   Update update;
-  update.Set(Parameter::All, State{1, 2, 3, 4, 5000, 6});
+  AssignChannels(update, Parameter::All, State{1, 2, 3, 4, 5000, 6});
 
   CheckSet(update, Parameter::Red, 1);
   CheckSet(update, Parameter::Green, 2);
@@ -45,21 +47,22 @@ void TestGetByParameter() {
   CheckSet(update, Parameter::Brightness, 6);
 }
 
-void TestAssignReplacesOneTransition() {
+void TestAssignReplacesOneTimeline() {
   Update update;
-  const control::Transition fade{
+  const auto fade = control::MakeTimeline({{
     .duration = kSecond,
     .from = 0,
     .to = 8000,
     .easing = Easing::QuadIn,
-  };
-  update.Assign(Parameter::Red, fade);
-  update.Assign(Parameter::Brightness, fade);
-  update.Assign(
-    Parameter::Red, control::Transition{.duration = 0, .from = 15, .to = 42}
-  );
+  }});
+  TEST_ASSERT_TRUE(update.Assign(Parameter::Red, fade));
+  TEST_ASSERT_TRUE(update.Assign(Parameter::Brightness, fade));
+  TEST_ASSERT_TRUE(update.Assign(
+    Parameter::Red,
+    control::MakeTimeline({{.duration = 0, .from = 15, .to = 42}})
+  ));
 
-  const control::Transition immediate{.to = 42};
+  const auto immediate = control::MakeTimeline({{.to = 42}});
   TEST_ASSERT_TRUE(update.mask() == (Parameter::Red | Parameter::Brightness));
   TEST_ASSERT_TRUE(
     update.instruction(Parameter::Red) == control::Instruction{immediate}
@@ -76,12 +79,13 @@ void TestAssignReplacesOneTransition() {
 
 void TestEmptyUpdatePreservesRunningFade() {
   Engine engine;
-  engine.To(
+  ApplyChannels(
+    engine,
+    kStart,
     Parameter::Red,
     State{.red = 4000},
     kSecond,
-    Easing::Linear,
-    kStart
+    Easing::Linear
   );
 
   const Update update{};
@@ -94,13 +98,18 @@ void TestEmptyUpdatePreservesRunningFade() {
 
 void TestSetReplacesOnlySelectedTransitions() {
   Update update;
-  update.To(
+  AssignChannels(
+    update,
     Parameter::Rgb,
     State{.red = 8000, .green = 6000, .blue = 4000},
     kSecond,
     Easing::Linear
   );
-  update.Set(Parameter::Red | Parameter::White, State{.red = 1, .white = 2});
+  AssignChannels(
+    update,
+    Parameter::Red | Parameter::White,
+    State{.red = 1, .white = 2}
+  );
   TEST_ASSERT_TRUE(update.mask() == Parameter::Rgbw);
 
   Engine engine;
@@ -111,17 +120,24 @@ void TestSetReplacesOnlySelectedTransitions() {
 
 void TestToReplacesExplicitStartDurationAndEasing() {
   Update update;
-  update.FromTo(
+  AssignChannels(
+    update,
     Parameter::Red,
-    State{.red = 8000},
     State{.red = 10000},
     2 * kSecond,
-    Easing::QuadIn
+    Easing::QuadIn,
+    State{.red = 8000}
   );
-  update.To(Parameter::Red, State{.red = 5000}, kSecond, Easing::Linear);
+  AssignChannels(
+    update,
+    Parameter::Red,
+    State{.red = 5000},
+    kSecond,
+    Easing::Linear
+  );
 
   Engine engine;
-  engine.Set(Parameter::Red, State{.red = 2000});
+  ApplyChannels(engine, 0, Parameter::Red, State{.red = 2000});
   engine.Apply(update, kStart);
 
   TEST_ASSERT_EQUAL_UINT16(2000, engine.StateAt(kStart).red);
@@ -131,17 +147,18 @@ void TestToReplacesExplicitStartDurationAndEasing() {
 
 void TestFromToReplacesImplicitStartWithExplicitZero() {
   Update update;
-  update.To(Parameter::Blue, State{}, kSecond, Easing::Linear);
-  update.FromTo(
+  AssignChannels(update, Parameter::Blue, State{}, kSecond, Easing::Linear);
+  AssignChannels(
+    update,
     Parameter::Blue,
-    State{},
     State{.blue = 8000},
     kSecond,
-    Easing::QuadIn
+    Easing::QuadIn,
+    State{}
   );
 
   Engine engine;
-  engine.Set(Parameter::Blue, State{.blue = 5000});
+  ApplyChannels(engine, 0, Parameter::Blue, State{.blue = 5000});
   engine.Apply(update, kStart);
 
   TEST_ASSERT_EQUAL_UINT16(0, engine.StateAt(kStart).blue);
@@ -150,14 +167,21 @@ void TestFromToReplacesImplicitStartWithExplicitZero() {
 
 void TestMixedTransitionsShareStartTime() {
   Update update;
-  update.Set(Parameter::White, State{.white = 700});
-  update.To(Parameter::Red, State{.red = 8000}, kSecond, Easing::QuadIn);
-  update.FromTo(
+  AssignChannels(update, Parameter::White, State{.white = 700});
+  AssignChannels(
+    update,
+    Parameter::Red,
+    State{.red = 8000},
+    kSecond,
+    Easing::QuadIn
+  );
+  AssignChannels(
+    update,
     Parameter::Brightness,
-    State{.brightness = 4000},
     State{.brightness = 12000},
     2 * kSecond,
-    Easing::Linear
+    Easing::Linear,
+    State{.brightness = 4000}
   );
 
   Engine engine;
@@ -175,16 +199,17 @@ void TestMixedTransitionsShareStartTime() {
 
 void TestToSamplesRunningFadeAtApplyTime() {
   Engine engine;
-  engine.To(
+  ApplyChannels(
+    engine,
+    kStart,
     Parameter::Red | Parameter::Temperature,
     State{.red = 8000, .temperature = 7000},
     2 * kSecond,
-    Easing::Linear,
-    kStart
+    Easing::Linear
   );
 
   Update update;
-  update.To(Parameter::Red, State{}, kSecond, Easing::Linear);
+  AssignChannels(update, Parameter::Red, State{}, kSecond, Easing::Linear);
   const auto go{kStart + kSecond};
   engine.Apply(update, go);
 
@@ -194,12 +219,18 @@ void TestToSamplesRunningFadeAtApplyTime() {
   TEST_ASSERT_EQUAL_UINT16(6000, midway.temperature);
 }
 
-void TestInstructionContainsTransition() {
+void TestInstructionContainsTimeline() {
   Update update;
-  update.To(Parameter::Red, {.red = 8000}, kSecond, Easing::QuadIn);
-  const control::Transition expected{
+  AssignChannels(
+    update,
+    Parameter::Red,
+    {.red = 8000},
+    kSecond,
+    Easing::QuadIn
+  );
+  const auto expected = control::MakeTimeline({{
     .duration = kSecond, .to = 8000, .easing = Easing::QuadIn
-  };
+  }});
   TEST_ASSERT_TRUE(
     update.instruction(Parameter::Red) == control::Instruction{expected}
   );
@@ -207,32 +238,41 @@ void TestInstructionContainsTransition() {
 
 void TestInstructionContainsHold() {
   Update update;
-  update.Hold(Parameter::Red | Parameter::Brightness);
+  TEST_ASSERT_TRUE(update.Assign(
+    Parameter::Red | Parameter::Brightness,
+    control::Hold{}
+  ));
   TEST_ASSERT_TRUE(update.mask() == (Parameter::Red | Parameter::Brightness));
   for (const auto parameter : {Parameter::Red, Parameter::Brightness}) {
     TEST_ASSERT_TRUE(
-    std::holds_alternative<control::Hold>(update.instruction(parameter))
-  );
+      std::holds_alternative<control::Hold>(update.instruction(parameter))
+    );
   }
 }
 
-void TestHoldReplacesTransition() {
+void TestHoldReplacesTimeline() {
   Update update;
-  update.To(Parameter::Rgb, {.green = 900}, kSecond, Easing::Linear);
-  update.Hold(Parameter::Green);
+  AssignChannels(
+    update,
+    Parameter::Rgb,
+    {.green = 900},
+    kSecond,
+    Easing::Linear
+  );
+  TEST_ASSERT_TRUE(update.Assign(Parameter::Green, control::Hold{}));
   TEST_ASSERT_TRUE(update.mask() == Parameter::Rgb);
   TEST_ASSERT_TRUE(
     std::holds_alternative<control::Hold>(update.instruction(Parameter::Green))
   );
   TEST_ASSERT_TRUE(
-    std::holds_alternative<control::Transition>(update.instruction(Parameter::Red))
+    std::holds_alternative<control::Timeline>(update.instruction(Parameter::Red))
   );
 }
 
-void TestTransitionReplacesHold() {
+void TestTimelineReplacesHold() {
   Update update;
-  update.Hold(Parameter::All);
-  update.Set(Parameter::Blue, {.blue = 42});
+  TEST_ASSERT_TRUE(update.Assign(Parameter::All, control::Hold{}));
+  AssignChannels(update, Parameter::Blue, {.blue = 42});
   TEST_ASSERT_TRUE(update.mask() == Parameter::All);
   CheckSet(update, Parameter::Blue, 42);
   TEST_ASSERT_TRUE(
@@ -242,9 +282,9 @@ void TestTransitionReplacesHold() {
 
 void TestHoldPreservesStaticValue() {
   Engine engine;
-  engine.Set(Parameter::Brightness, {.brightness = 1234});
+  ApplyChannels(engine, 0, Parameter::Brightness, {.brightness = 1234});
   Update update;
-  update.Hold(Parameter::Brightness);
+  TEST_ASSERT_TRUE(update.Assign(Parameter::Brightness, control::Hold{}));
   engine.Apply(update, kStart);
   TEST_ASSERT_EQUAL_UINT16(1234, engine.StateAt(kStart + kSecond).brightness);
   TEST_ASSERT_FALSE(engine.IsAnimating(kStart));
@@ -252,10 +292,17 @@ void TestHoldPreservesStaticValue() {
 
 void TestHoldFreezesLinearFade() {
   Engine engine;
-  engine.FromTo(Parameter::Red, {.red = 8000}, {.red = 4000},
-                kSecond, Easing::Linear, kStart);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::Red,
+    {.red = 4000},
+    kSecond,
+    Easing::Linear,
+    State{.red = 8000}
+  );
   Update update;
-  update.Hold(Parameter::Red);
+  TEST_ASSERT_TRUE(update.Assign(Parameter::Red, control::Hold{}));
   const auto now{kStart + kSecond / 4};
   engine.Apply(update, now);
   TEST_ASSERT_EQUAL_UINT16(7000, engine.StateAt(now).red);
@@ -265,29 +312,49 @@ void TestHoldFreezesLinearFade() {
 
 void TestHoldFreezesEasedFade() {
   Engine engine;
-  engine.To(Parameter::Blue, {.blue = 8000}, kSecond, Easing::QuadIn, kStart);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::Blue,
+    {.blue = 8000},
+    kSecond,
+    Easing::QuadIn
+  );
   Update update;
-  update.Hold(Parameter::Blue);
+  TEST_ASSERT_TRUE(update.Assign(Parameter::Blue, control::Hold{}));
   engine.Apply(update, kStart + kSecond / 2);
   TEST_ASSERT_EQUAL_UINT16(2000, engine.StateAt(kStart + kSecond).blue);
 }
 
 void TestHoldAfterFadeEndKeepsTarget() {
   Engine engine;
-  engine.To(Parameter::White, {.white = 6000}, kSecond, Easing::Linear, kStart);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::White,
+    {.white = 6000},
+    kSecond,
+    Easing::Linear
+  );
   Update update;
-  update.Hold(Parameter::White);
+  TEST_ASSERT_TRUE(update.Assign(Parameter::White, control::Hold{}));
   engine.Apply(update, kStart + 2 * kSecond);
   TEST_ASSERT_EQUAL_UINT16(6000, engine.StateAt(kStart + 3 * kSecond).white);
 }
 
 void TestHoldPreservesOtherParameters() {
   Engine engine;
-  engine.To(Parameter::Rgb, {.red = 8000, .green = 6000, .blue = 4000},
-            kSecond, Easing::Linear, kStart);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::Rgb,
+    {.red = 8000, .green = 6000, .blue = 4000},
+    kSecond,
+    Easing::Linear
+  );
   Update update;
-  update.Hold(Parameter::Red);
-  update.Set(Parameter::Blue, {.blue = 42});
+  TEST_ASSERT_TRUE(update.Assign(Parameter::Red, control::Hold{}));
+  AssignChannels(update, Parameter::Blue, {.blue = 42});
   engine.Apply(update, kStart + kSecond / 2);
   const auto now{kStart + 3 * kSecond / 4};
   TEST_ASSERT_TRUE(engine.IsAnimating(now));
@@ -297,10 +364,16 @@ void TestHoldPreservesOtherParameters() {
 
 void TestHoldAllStopsAnimation() {
   Engine engine;
-  engine.To(Parameter::All, State{200, 400, 600, 800, 5000, 1},
-            kSecond, Easing::Linear, kStart);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::All,
+    State{200, 400, 600, 800, 5000, 1},
+    kSecond,
+    Easing::Linear
+  );
   Update update;
-  update.Hold(Parameter::All);
+  TEST_ASSERT_TRUE(update.Assign(Parameter::All, control::Hold{}));
   const auto now{kStart + kSecond / 2};
   engine.Apply(update, now);
   const State expected{100, 200, 300, 400, 4000, 32768};
@@ -311,12 +384,26 @@ void TestHoldAllStopsAnimation() {
 
 void TestToStartsFromHeldValue() {
   Engine engine;
-  engine.To(Parameter::Red, {.red = 8000}, kSecond, Easing::Linear, kStart);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::Red,
+    {.red = 8000},
+    kSecond,
+    Easing::Linear
+  );
   Update hold;
-  hold.Hold(Parameter::Red);
+  TEST_ASSERT_TRUE(hold.Assign(Parameter::Red, control::Hold{}));
   engine.Apply(hold, kStart + kSecond / 4);
   const auto next{kStart + 2 * kSecond};
-  engine.To(Parameter::Red, {.red = 6000}, kSecond, Easing::Linear, next);
+  ApplyChannels(
+    engine,
+    next,
+    Parameter::Red,
+    {.red = 6000},
+    kSecond,
+    Easing::Linear
+  );
   TEST_ASSERT_EQUAL_UINT16(2000, engine.StateAt(next).red);
   TEST_ASSERT_EQUAL_UINT16(4000, engine.StateAt(next + kSecond / 2).red);
   TEST_ASSERT_EQUAL_UINT16(6000, engine.StateAt(next + kSecond).red);
@@ -327,7 +414,14 @@ void TestImmediateLiveNormalizesOnlyTransitionEasing() {
     .signal_id = 7, .from = 8000, .to = 1000, .easing = Easing::QuadIn
   };
   Update update;
-  update.Live(Parameter::Rgb, mapping, 0, Easing::QuadOut);
+  TEST_ASSERT_TRUE(update.Assign(
+    Parameter::Rgb,
+    control::LiveTransition{
+      .mapping = mapping,
+      .duration = 0,
+      .easing = Easing::QuadOut,
+    }
+  ));
 
   const control::Instruction expected{control::LiveTransition{.mapping = mapping}};
   TEST_ASSERT_TRUE(update.mask() == Parameter::Rgb);
@@ -341,7 +435,14 @@ void TestLiveRetainsDurationAndIndependentEasings() {
     .signal_id = 2, .to = 5000, .easing = Easing::QuadIn
   };
   Update update;
-  update.Live(Parameter::Brightness, mapping, kSecond, Easing::CubicIn);
+  TEST_ASSERT_TRUE(update.Assign(
+    Parameter::Brightness,
+    control::LiveTransition{
+      .mapping = mapping,
+      .duration = kSecond,
+      .easing = Easing::CubicIn,
+    }
+  ));
   const control::Instruction expected{control::LiveTransition{
     .mapping = mapping, .duration = kSecond, .easing = Easing::CubicIn
   }};
@@ -350,12 +451,18 @@ void TestLiveRetainsDurationAndIndependentEasings() {
 
 void TestAssignMaskAndPartialReplacement() {
   Update update;
-  update.Assign(Parameter::Rgb, control::Transition{.from = 5, .to = 42});
+  TEST_ASSERT_TRUE(update.Assign(
+    Parameter::Rgb,
+    control::MakeTimeline({{.from = 5, .to = 42}})
+  ));
   CheckSet(update, Parameter::Red, 42);
   CheckSet(update, Parameter::Green, 42);
-  update.Hold(Parameter::Rgb);
-  update.Live(Parameter::Red | Parameter::Blue, {.signal_id = 2, .to = 5000});
-  update.Set(Parameter::Blue, {.blue = 100});
+  TEST_ASSERT_TRUE(update.Assign(Parameter::Rgb, control::Hold{}));
+  TEST_ASSERT_TRUE(update.Assign(
+    Parameter::Red | Parameter::Blue,
+    control::LiveTransition{.mapping = {.signal_id = 2, .to = 5000}}
+  ));
+  AssignChannels(update, Parameter::Blue, {.blue = 100});
   TEST_ASSERT_TRUE(update.mask() == Parameter::Rgb);
   TEST_ASSERT_TRUE(std::holds_alternative<control::LiveTransition>(
     update.instruction(Parameter::Red)
@@ -372,7 +479,7 @@ int RunUpdateTests() {
   UNITY_BEGIN();
 
   RUN_TEST(TestGetByParameter);
-  RUN_TEST(TestAssignReplacesOneTransition);
+  RUN_TEST(TestAssignReplacesOneTimeline);
   RUN_TEST(TestEmptyUpdatePreservesRunningFade);
   RUN_TEST(TestSetReplacesOnlySelectedTransitions);
   RUN_TEST(TestToReplacesExplicitStartDurationAndEasing);
@@ -380,10 +487,10 @@ int RunUpdateTests() {
   RUN_TEST(TestMixedTransitionsShareStartTime);
   RUN_TEST(TestToSamplesRunningFadeAtApplyTime);
 
-  RUN_TEST(TestInstructionContainsTransition);
+  RUN_TEST(TestInstructionContainsTimeline);
   RUN_TEST(TestInstructionContainsHold);
-  RUN_TEST(TestHoldReplacesTransition);
-  RUN_TEST(TestTransitionReplacesHold);
+  RUN_TEST(TestHoldReplacesTimeline);
+  RUN_TEST(TestTimelineReplacesHold);
   RUN_TEST(TestHoldPreservesStaticValue);
   RUN_TEST(TestHoldFreezesLinearFade);
   RUN_TEST(TestHoldFreezesEasedFade);

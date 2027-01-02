@@ -12,7 +12,7 @@ using protocol::EncodeResponse;
 using protocol::Header;
 
 void TestEncodeResponseOk() {
-  constexpr Header kExpected{0xCD, 0xAB, 0, 0xF0};
+  constexpr Header::Bytes kExpected{0xCD, 0xAB, 0, 0xF0};
 
   const auto header{EncodeResponse(0xABCD, CommandId::ResponseOk)};
 
@@ -20,7 +20,7 @@ void TestEncodeResponseOk() {
 }
 
 void TestEncodeResponseUnsupported() {
-  constexpr Header kExpected{0, 0, 0, 0xF1};
+  constexpr Header::Bytes kExpected{0, 0, 0, 0xF1};
 
   const auto header{EncodeResponse(0, CommandId::ResponseUnsupported)};
 
@@ -28,7 +28,7 @@ void TestEncodeResponseUnsupported() {
 }
 
 void TestEncodeResponseInvalidPayload() {
-  constexpr Header kExpected{0xFF, 0xFF, 0, 0xF2};
+  constexpr Header::Bytes kExpected{0xFF, 0xFF, 0, 0xF2};
 
   const auto header{EncodeResponse(0xFFFF, CommandId::ResponseInvalidPayload)};
 

@@ -10,6 +10,7 @@
 
 #include "espnow/types.hpp"
 #include "protocol/header.hpp"
+#include "protocol/serialization.hpp"
 #include "timing/time.hpp"
 
 namespace controller {
@@ -46,10 +47,10 @@ class TxTrace {
     auto& row{rows_[count_++]};
     row[0] = std::to_underlying(operation);
     row[1] = std::to_underlying(result);
-    protocol::HeaderDescriptor header{};
-    if (packet.size() >= protocol::kHeaderLength) {
-      header = protocol::DecodeHeader(packet.first<protocol::kHeaderLength>())
-                 .value_or(header);
+    protocol::Header header{};
+    if (packet.size() >= protocol::Header::kLength) {
+      const auto bytes{packet.first<protocol::Header::kLength>()};
+      header = protocol::Header::Decode(bytes).value_or(header);
     }
     row[2] = std::to_underlying(header.command_id);
     protocol::WriteUint16LE(row, 3, header.packet_id);

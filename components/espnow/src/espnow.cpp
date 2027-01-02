@@ -46,27 +46,31 @@ esp_err_t InitEspNow() noexcept {
   return esp_now_add_peer(&peer);
 }
 
-bool CopyReceivedPacket(
+std::optional<ReceivedPacketView> ReceivedPacketView::Create(
   const esp_now_recv_info_t* info,
   const std::uint8_t* data,
-  int len,
-  ReceivedPacket& packet
+  int len
 ) noexcept {
   if (!info || !data || !info->src_addr || !info->des_addr) {
-    return false;
+    return std::nullopt;
   }
 
   if (len <= 0 || static_cast<std::size_t>(len) > kMaxPayloadSize) {
-    return false;
+    return std::nullopt;
   }
 
-  packet.size = static_cast<std::size_t>(len);
-  std::copy_n(info->src_addr, packet.source.size(), packet.source.begin());
-  std::copy_n(
-    info->des_addr, packet.destination.size(), packet.destination.begin()
-  );
-  std::copy_n(data, packet.size, packet.data.begin());
-
-  return true;
+  return ReceivedPacketView{
+    MacAddressView{info->src_addr, kMacAddressLength},
+    MacAddressView{info->des_addr, kMacAddressLength},
+    PayloadView{data, static_cast<std::size_t>(len)},
+  };
 }
+
+void ReceivedPacketView::CopyTo(ReceivedPacket& packet) const noexcept {
+  packet.size = payload_.size();
+  std::ranges::copy(source_, packet.source.begin());
+  std::ranges::copy(destination_, packet.destination.begin());
+  std::ranges::copy(payload_, packet.data.begin());
+}
+
 }  // namespace espnow

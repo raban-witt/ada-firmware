@@ -6,12 +6,10 @@ namespace tests {
 [[nodiscard]] int RunEasingCacheTests();
 [[nodiscard]] int RunInterpolationTests();
 [[nodiscard]] int RunTimingTests();
-[[nodiscard]] int RunFadeTests();
 [[nodiscard]] int RunParameterTests();
 [[nodiscard]] int RunUpdateTests();
 [[nodiscard]] int RunLiveMappingTests();
 [[nodiscard]] int RunValueSourceTests();
-[[nodiscard]] int RunActiveTransitionTests();
 [[nodiscard]] int RunSignalStoreTests();
 [[nodiscard]] int RunParameterStateTests();
 [[nodiscard]] int RunProfileEngineTests();
@@ -22,7 +20,7 @@ namespace tests {
 [[nodiscard]] int RunPingTests();
 [[nodiscard]] int RunResponseTests();
 [[nodiscard]] int RunLightStateTests();
-[[nodiscard]] int RunLightUpdateTests();
+[[nodiscard]] int RunUpdateCodecTests();
 [[nodiscard]] int RunPrepareTests();
 [[nodiscard]] int RunGoTests();
 [[nodiscard]] int RunCueSlotTests();

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cassert>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -15,39 +14,49 @@ using SessionId = std::uint32_t;
 using CueId = std::uint32_t;
 
 struct CueKey {
-  // Session comes first so a new controller boot supersedes every older cue.
+  static constexpr std::size_t kLength{sizeof(SessionId) + sizeof(CueId)};
+
+  // Compare sessions first so a new controller boot supersedes older cues.
   SessionId session_id{};
   CueId cue_id{};
 
-  static constexpr std::size_t kLength{sizeof(SessionId) + sizeof(CueId)};
-
   constexpr auto operator<=>(const CueKey&) const = default;
-};
 
-[[nodiscard]] constexpr bool IsValid(CueKey key) noexcept {
-  return key.session_id != 0 && key.cue_id != 0;
-}
-
-constexpr void EncodeCueKey(
-  std::span<std::uint8_t, CueKey::kLength> bytes,
-  CueKey key
-) noexcept {
-  assert(IsValid(key));
-  WriteUint32LE(bytes, 0, key.session_id);
-  WriteUint32LE(bytes, sizeof(SessionId), key.cue_id);
-}
-
-[[nodiscard]] constexpr std::optional<CueKey> DecodeCueKey(
-  std::span<const std::uint8_t, CueKey::kLength> bytes
-) noexcept {
-  const CueKey key{
-    ReadUint32LE(bytes, 0),
-    ReadUint32LE(bytes, sizeof(SessionId)),
-  };
-  if (!IsValid(key)) {
-    return std::nullopt;
+  [[nodiscard]] constexpr bool IsValid() const noexcept {
+    return session_id != 0 && cue_id != 0;
   }
-  return key;
-}
+
+  [[nodiscard]] constexpr std::optional<std::size_t> Encode(
+    std::span<std::uint8_t> bytes
+  ) const noexcept {
+    if (!IsValid() || bytes.size() < kLength) {
+      return std::nullopt;
+    }
+
+    WriteUint32LE(bytes, 0, session_id);
+    WriteUint32LE(bytes, sizeof(SessionId), cue_id);
+
+    return kLength;
+  }
+
+  [[nodiscard]] static constexpr std::optional<CueKey> Decode(
+    std::span<const std::uint8_t> bytes
+  ) noexcept {
+    if (bytes.size() != kLength) {
+      return std::nullopt;
+    }
+
+    const CueKey key{
+      .session_id = ReadUint32LE(bytes, 0),
+      .cue_id = ReadUint32LE(bytes, sizeof(SessionId)),
+    };
+
+    if (!key.IsValid()) {
+      return std::nullopt;
+    }
+
+    return key;
+  }
+};
 
 }  // namespace protocol

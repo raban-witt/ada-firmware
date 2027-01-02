@@ -35,6 +35,32 @@ struct Timeline {
   std::array<Action, kMaxActions> actions{};
   std::uint8_t count{};
 
+  [[nodiscard]] constexpr std::optional<std::size_t> ActionIndexAt(
+    std::uint64_t elapsed
+  ) const noexcept {
+    assert(count <= actions.size());
+
+    std::size_t i{count};
+
+    while (i > 0) {
+      --i;
+
+      if (actions[i].start <= elapsed) {
+        return i;
+      }
+    }
+
+    return std::nullopt;
+  }
+
+  [[nodiscard]] constexpr animation::Duration Duration() const noexcept {
+    assert(count > 0 && count <= actions.size());
+
+    const auto& last{actions[count - 1]};
+
+    return last.start + last.duration;
+  }
+
   [[nodiscard]] constexpr bool IsValid() const noexcept {
     if (count == 0 || count > actions.size()) {
       return false;
@@ -77,7 +103,22 @@ struct Timeline {
     return operations;
   }
 
-  constexpr bool operator==(const Timeline&) const = default;
+  [[nodiscard]] constexpr bool RequiresInitialValue() const noexcept {
+    assert(count > 0 && count <= actions.size());
+
+    const auto& first{actions.front()};
+
+    return first.start != 0 || (first.duration != 0 && !first.from);
+  }
+
+  constexpr bool operator==(const Timeline& other) const noexcept {
+    return count == other.count && count <= actions.size() &&
+           std::equal(
+             actions.begin(),
+             actions.begin() + count,
+             other.actions.begin()
+           );
+  }
 };
 
 template <std::size_t N>

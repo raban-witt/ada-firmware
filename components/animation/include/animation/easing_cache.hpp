@@ -14,11 +14,11 @@ class EasingCache {
   [[nodiscard]] constexpr float Evaluate(
     std::uint32_t numerator,
     std::uint32_t denominator,
-    EasingFunction easing
+    Easing easing
   ) noexcept {
     assert(denominator > 0);
     assert(numerator <= denominator);
-    assert(easing != nullptr);
+    assert(IsValidEasing(easing));
 
     if (numerator == numerator_ && denominator == denominator_ &&
         easing == easing_) {
@@ -28,7 +28,10 @@ class EasingCache {
     numerator_ = numerator;
     denominator_ = denominator;
     easing_ = easing;
-    factor_ = easing_(static_cast<float>(numerator_) / denominator_);
+
+    const auto progress{static_cast<float>(numerator) / denominator};
+    factor_ =
+      easing == Easing::Linear ? progress : ResolveEasing(easing)(progress);
 
     return factor_;
   }
@@ -36,7 +39,7 @@ class EasingCache {
  private:
   std::uint32_t numerator_{};
   std::uint32_t denominator_{};
-  EasingFunction easing_{};
+  Easing easing_{};
   float factor_{};
 };
 

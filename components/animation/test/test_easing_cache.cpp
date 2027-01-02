@@ -1,3 +1,5 @@
+#include <utility>
+
 #include <unity.h>
 
 #include "animation/easing.hpp"
@@ -9,53 +11,49 @@ namespace {
 
 using animation::Easing;
 using animation::EasingCache;
-using animation::ResolveEasing;
 
-int calls{};
+void TestCacheMatchesAllEasings() {
+  EasingCache cache{};
 
-float CountingQuadIn(float progress) noexcept {
-  ++calls;
-  return progress * progress;
+  for (int id{}; id < std::to_underlying(Easing::Count); ++id) {
+    const auto easing{static_cast<Easing>(id)};
+    const auto expected{animation::ResolveEasing(easing)(0.25f)};
+
+    TEST_ASSERT_TRUE(cache.Evaluate(1, 4, easing) == expected);
+    TEST_ASSERT_TRUE(cache.Evaluate(1, 4, easing) == expected);
+  }
 }
 
-void TestCacheReusesIdenticalInputs() {
+void TestLinearProgress() {
   EasingCache cache{};
-  calls = 0;
-  // Binary fractions are exact. A linear result would be 0.5.
-  TEST_ASSERT_TRUE(cache.Evaluate(2, 4, CountingQuadIn) == 0.25f);
-  TEST_ASSERT_TRUE(cache.Evaluate(2, 4, CountingQuadIn) == 0.25f);
-  TEST_ASSERT_EQUAL_INT(1, calls);
+  TEST_ASSERT_TRUE(cache.Evaluate(0, 4, Easing::Linear) == 0.0f);
+  TEST_ASSERT_TRUE(cache.Evaluate(3, 4, Easing::Linear) == 0.75f);
+  TEST_ASSERT_TRUE(cache.Evaluate(4, 4, Easing::Linear) == 1.0f);
 }
 
 void TestCacheRecomputesOnNumeratorChange() {
   EasingCache cache{};
-  calls = 0;
-  TEST_ASSERT_TRUE(cache.Evaluate(0, 4, CountingQuadIn) == 0.0f);
-  TEST_ASSERT_TRUE(cache.Evaluate(3, 4, CountingQuadIn) == 0.5625f);
-  TEST_ASSERT_EQUAL_INT(2, calls);
+  TEST_ASSERT_TRUE(cache.Evaluate(0, 4, Easing::QuadIn) == 0.0f);
+  TEST_ASSERT_TRUE(cache.Evaluate(3, 4, Easing::QuadIn) == 0.5625f);
 }
 
 void TestCacheRecomputesOnDenominatorChange() {
   EasingCache cache{};
-  calls = 0;
-  TEST_ASSERT_TRUE(cache.Evaluate(2, 4, CountingQuadIn) == 0.25f);
-  TEST_ASSERT_TRUE(cache.Evaluate(2, 8, CountingQuadIn) == 0.0625f);
-  TEST_ASSERT_EQUAL_INT(2, calls);
+  TEST_ASSERT_TRUE(cache.Evaluate(2, 4, Easing::QuadIn) == 0.25f);
+  TEST_ASSERT_TRUE(cache.Evaluate(2, 8, Easing::QuadIn) == 0.0625f);
 }
 
 void TestCacheRecomputesOnEasingChange() {
   EasingCache cache{};
-  const auto linear{ResolveEasing(Easing::Linear)};
-  const auto quad{ResolveEasing(Easing::QuadIn)};
-  TEST_ASSERT_TRUE(cache.Evaluate(1, 2, linear) == 0.5f);
-  TEST_ASSERT_TRUE(cache.Evaluate(1, 2, quad) == 0.25f);
-  TEST_ASSERT_TRUE(cache.Evaluate(1, 2, linear) == 0.5f);
+  TEST_ASSERT_TRUE(cache.Evaluate(1, 2, Easing::Linear) == 0.5f);
+  TEST_ASSERT_TRUE(cache.Evaluate(1, 2, Easing::QuadIn) == 0.25f);
+  TEST_ASSERT_TRUE(cache.Evaluate(1, 2, Easing::Linear) == 0.5f);
 }
 
 void TestCachePreservesOvershoot() {
   EasingCache cache{};
-  TEST_ASSERT_TRUE(cache.Evaluate(1, 4, ResolveEasing(Easing::BackIn)) < 0.0f);
-  TEST_ASSERT_TRUE(cache.Evaluate(3, 4, ResolveEasing(Easing::BackOut)) > 1.0f);
+  TEST_ASSERT_TRUE(cache.Evaluate(1, 4, Easing::BackIn) < 0.0f);
+  TEST_ASSERT_TRUE(cache.Evaluate(3, 4, Easing::BackOut) > 1.0f);
 }
 
 }  // namespace
@@ -63,7 +61,8 @@ void TestCachePreservesOvershoot() {
 int RunEasingCacheTests() {
   UNITY_BEGIN();
 
-  RUN_TEST(TestCacheReusesIdenticalInputs);
+  RUN_TEST(TestCacheMatchesAllEasings);
+  RUN_TEST(TestLinearProgress);
   RUN_TEST(TestCacheRecomputesOnNumeratorChange);
   RUN_TEST(TestCacheRecomputesOnDenominatorChange);
   RUN_TEST(TestCacheRecomputesOnEasingChange);

@@ -3,6 +3,7 @@
 
 #include <unity.h>
 
+#include "control/timeline.hpp"
 #include "cue_slot.hpp"
 #include "tests.hpp"
 
@@ -19,7 +20,10 @@ constexpr CueKey kNext{5, 43};
 
 constexpr light::Update Red(std::uint16_t intensity) {
   light::Update update;
-  update.Set(light::Parameter::Red, light::State{.red = intensity});
+  const auto timeline = control::MakeTimeline({{.to = intensity}});
+  if (!update.Assign(light::Parameter::Red, timeline)) {
+    return light::Update{};
+  }
   return update;
 }
 

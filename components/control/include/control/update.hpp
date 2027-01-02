@@ -1,81 +1,55 @@
 #pragma once
 
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <utility>
 #include <variant>
 
 #include "animation/easing.hpp"
-#include "animation/timing.hpp"
 #include "control/bitmask.hpp"
 #include "control/instruction.hpp"
-#include "control/live_mapping.hpp"
 #include "control/operation.hpp"
 #include "control/profile.hpp"
+#include "control/timeline.hpp"
 
 namespace control {
 
-// Each write replaces the instruction for every selected parameter.
-// A rejected write returns false and leaves the entire update unchanged.
+// Each assignment replaces the instruction for every selected parameter.
+// A rejected assignment leaves the entire update unchanged.
 // Parameters outside the mask retain their previous instructions.
 template <Profile P>
 class Update {
   using Parameter = typename P::Parameter;
-  using State = typename P::State;
 
  public:
-  constexpr bool Set(Parameter mask, const State& state) noexcept {
-    return AssignState(mask, nullptr, state, 0, animation::Easing::Linear);
+  constexpr void Reset() noexcept {
+    mask_ = Parameter::None;
   }
 
-  constexpr bool To(
-    Parameter mask,
-    const State& to,
-    animation::Duration duration,
-    animation::Easing easing
-  ) noexcept {
-    return AssignState(mask, nullptr, to, duration, easing);
-  }
-
-  constexpr bool FromTo(
-    Parameter mask,
-    const State& from,
-    const State& to,
-    animation::Duration duration,
-    animation::Easing easing
-  ) noexcept {
-    return AssignState(mask, &from, to, duration, easing);
-  }
-
-  constexpr bool Hold(Parameter mask) noexcept {
-    return Assign(mask, control::Hold{});
-  }
-
-  constexpr bool Live(
-    Parameter mask,
-    const LiveMapping& mapping,
-    animation::Duration duration = 0,
-    animation::Easing easing = animation::Easing::Linear
-  ) noexcept {
-    return Assign(
-      mask,
-      LiveTransition{.mapping = mapping, .duration = duration, .easing = easing}
-    );
-  }
-
-  constexpr bool Assign(Parameter mask, Instruction instruction) noexcept {
+  [[nodiscard]] constexpr bool
+  Assign(Parameter mask, Instruction instruction) noexcept {
     const auto operations =
       std::visit([](auto& value) { return Normalize(value); }, instruction);
-    return AssignEach(
-      mask,
-      operations,
-      [&instruction](auto) -> const Instruction& { return instruction; }
-    );
+
+    if (!Supports(mask, operations)) {
+      return false;
+    }
+
+    for (std::size_t i{}; i < P::kParameters.size(); ++i) {
+      if (Contains(mask, P::kParameters[i].parameter)) {
+        instructions_[i] = instruction;
+      }
+    }
+
+    mask_ = mask_ | mask;
+    return true;
   }
 
   [[nodiscard]] constexpr const Instruction& instruction(
     Parameter parameter
   ) const noexcept {
+    assert(Contains(mask_, parameter));
     return instructions_[IndexOf(parameter)];
   }
 
@@ -83,7 +57,20 @@ class Update {
     return mask_;
   }
 
-  constexpr bool operator==(const Update&) const = default;
+  [[nodiscard]] constexpr bool operator==(const Update& other) const noexcept {
+    if (mask_ != other.mask_) {
+      return false;
+    }
+
+    for (std::size_t i{}; i < P::kParameters.size(); ++i) {
+      if (Contains(mask_, P::kParameters[i].parameter) &&
+          instructions_[i] != other.instructions_[i]) {
+        return false;
+      }
+    }
+
+    return true;
+  }
 
  private:
   // Index by operation mask, including combinations of operations.
@@ -110,72 +97,36 @@ class Update {
            Contains(kSupportedParameters[std::to_underlying(operations)], mask);
   }
 
-  constexpr bool AssignEach(
-    Parameter mask,
-    Operation operations,
-    const auto& make_instruction
-  ) noexcept {
-    if (!Supports(mask, operations)) {
-      return false;
+  static constexpr Operation Normalize(Timeline& timeline) noexcept {
+    if (!timeline.IsValid()) {
+      return Operation::None;
     }
 
-    for (std::size_t i{}; i < P::kParameters.size(); ++i) {
-      const auto& descriptor = P::kParameters[i];
+    for (std::size_t i{}; i < timeline.count; ++i) {
+      auto& action = timeline.actions[i];
 
-      if (Contains(mask, descriptor.parameter)) {
-        instructions_[i] = make_instruction(descriptor.member);
+      if (action.duration == 0) {
+        action.from.reset();
+        action.easing = animation::Easing::Linear;
       }
     }
 
-    mask_ = mask_ | mask;
-    return true;
+    return timeline.RequiredOperations();
   }
 
-  constexpr bool AssignState(
-    Parameter mask,
-    const State* from,
-    const State& to,
-    animation::Duration duration,
-    animation::Easing easing
-  ) noexcept {
-    Transition base{.duration = duration, .easing = easing};
-    const auto operation = Normalize(base);
-    return AssignEach(mask, operation, [&](auto member) noexcept {
-      auto transition = base;
-      if (from && operation == Operation::Fade) {
-        transition.from = from->*member;
-      }
-      transition.to = to.*member;
-      return transition;
-    });
-  }
-
-  // Classify the effective instruction, including direct calls to Assign.
-  static constexpr Operation Normalize(Transition& value) noexcept {
-    if (!animation::IsValidEasing(value.easing)) {
+  static constexpr Operation Normalize(LiveTransition& transition) noexcept {
+    if (!transition.IsValid()) {
       return Operation::None;
     }
-    if (value.duration != 0) {
-      return Operation::Fade;
-    }
-    value.from.reset();
-    value.easing = animation::Easing::Linear;
-    return Operation::Set;
-  }
 
-  static constexpr Operation Normalize(LiveTransition& value) noexcept {
-    if (!value.mapping.IsValid() ||
-        !animation::IsValidEasing(value.mapping.easing) ||
-        !animation::IsValidEasing(value.easing)) {
-      return Operation::None;
+    if (transition.duration == 0) {
+      transition.easing = animation::Easing::Linear;
     }
-    if (value.duration == 0) {
-      value.easing = animation::Easing::Linear;
-    }
+
     return Operation::Live;
   }
 
-  static constexpr Operation Normalize(control::Hold&) noexcept {
+  static constexpr Operation Normalize(Hold&) noexcept {
     return Operation::Hold;
   }
 

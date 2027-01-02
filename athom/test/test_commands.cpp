@@ -1,6 +1,7 @@
 #include <unity.h>
 
 #include "athom/output.hpp"
+#include "control/timeline.hpp"
 #include "test_updates.hpp"
 #include "light/engine.hpp"
 #include "tests.hpp"
@@ -17,7 +18,12 @@ void StartFade(light::Engine& engine) {
 
 void TestRedFadeWithoutFollowUp() {
   light::Engine engine{};
-  engine.Set(light::Parameter::All, {.green = 65535, .white = 65535});
+  light::Update initial;
+  TEST_ASSERT_TRUE(initial.Assign(
+    light::Parameter::Green | light::Parameter::White,
+    control::MakeTimeline({{.to = 65535}})
+  ));
+  engine.Apply(initial, 0);
   StartFade(engine);
   const auto start{athom::ReferenceProfile::Apply(engine.StateAt(0))};
   TEST_ASSERT_EQUAL_UINT32(32, start[0]);

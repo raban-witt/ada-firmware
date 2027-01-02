@@ -5,10 +5,15 @@
 
 #include <unity.h>
 
+#include "control/instruction.hpp"
+#include "control/timeline.hpp"
 #include "controller/cue_payload.hpp"
 #include "controller/serial.hpp"
 #include "controller/tx_trace.hpp"
 #include "protocol/go.hpp"
+#include "protocol/header.hpp"
+#include "protocol/update.hpp"
+#include "test_updates.hpp"
 #include "tests.hpp"
 
 namespace tests {
@@ -17,9 +22,12 @@ namespace {
 using namespace controller::serial;
 
 // Keep maximum-size buffers off the target test stack.
+static_assert(kMaxPayload == 4096);
+static_assert(controller::kMaxCueEntries == 64);
+
 Reader reader;
-std::array<std::uint8_t, MaxFrameSize(kMaxPayload)> wire{};
-std::array<std::uint8_t, kMaxPayload> payload{};
+std::array<std::uint8_t, MaxFrameSize(kMaxPayload + 1)> wire{};
+std::array<std::uint8_t, kMaxPayload + 1> payload{};
 
 constexpr std::array<std::uint8_t, 19> kGo{
   3, 6, 0x78, 7, 0x34, 0x12, 0xFF, 0xFF, 0xFF, 0xFF,
@@ -37,7 +45,7 @@ void TestCrc32Reference() {
 void TestBinaryGoLayout() {
   constexpr protocol::Go go{{0xFFFFFFFFu, 0x80000000u}};
   std::array<std::uint8_t, 8> key{};
-  TEST_ASSERT_EQUAL_UINT32(8, go.Encode(key));
+  TEST_ASSERT_TRUE(go.Encode(key) == key.size());
   const auto size{Encode(wire, {6, 0x12340078, key})};
   TEST_ASSERT_EQUAL_UINT32(kGo.size(), size);
   TEST_ASSERT_EQUAL_HEX8_ARRAY(kGo.data(), wire.data(), size);
@@ -90,10 +98,12 @@ void TestReaderResynchronizes() {
   }
 }
 
-std::array<controller::CueEntry, controller::kMaxCueEntries> entries{};
+std::array<controller::CueEntry, controller::kMaxCueEntries + 1> entries{};
 
 void TestCuePayloadRequiresExactCountAndLength() {
-  constexpr std::array<std::uint8_t, 11> cue{1, 2, 0, 0, 0, 0, 1, 1, 0, 7, 0};
+  constexpr std::array<std::uint8_t, 13> cue{
+    1, 2, 0, 0, 0, 0, 1, 1, 0x01, 1, 0, 7, 0
+  };
   for (std::size_t n{}; n < cue.size(); ++n) {
     TEST_ASSERT_TRUE(controller::DecodeCuePayload(
       std::span{cue}.first(n), entries
@@ -113,30 +123,92 @@ void TestCuePayloadRequiresExactCountAndLength() {
   TEST_ASSERT_EQUAL_UINT32(1, controller::DecodeCuePayload(cue, entries).size());
 }
 
-void TestMaximumCueThroughUsb() {
-  light::Update update;
-  update.FromTo(light::Parameter::All, {}, {.red = 42}, 123, animation::Easing::Linear);
-  std::size_t offset{1};
-  payload[0] = entries.size();
-  for (std::size_t i{}; i < entries.size(); ++i) {
-    const espnow::MacAddress address{2, 0, 0, 0, 0, static_cast<std::uint8_t>(i)};
-    std::ranges::copy(address, payload.begin() + offset);
-    offset += address.size();
-    offset += protocol::EncodeLightUpdate(std::span{payload}.subspan(offset), update);
-  }
-  TEST_ASSERT_EQUAL_UINT32(3969, offset);
-  const auto size{Encode(wire, {11, 42, std::span{payload}.first(offset)})};
+void AppendEntry(
+  std::size_t& offset,
+  std::uint8_t index,
+  const light::Update& update
+) {
+  const espnow::MacAddress address{2, 0, 0, 0, 0, index};
+  TEST_ASSERT_TRUE(offset + address.size() <= payload.size());
+  std::ranges::copy(address, payload.begin() + offset);
+  offset += address.size();
+  const auto size{
+    protocol::UpdateCodec::Encode(std::span{payload}.subspan(offset), update)
+  };
+  TEST_ASSERT_TRUE(size.has_value());
+  offset += *size;
+}
+
+void CheckCueThroughUsb(std::size_t length) {
+  const auto size{Encode(wire, {11, 42, std::span{payload}.first(length)})};
   TEST_ASSERT_TRUE(size > 0);
   for (auto byte : std::span{wire}.first(size - 1)) {
     TEST_ASSERT_FALSE(reader.Push(byte).has_value());
   }
   const auto frame{reader.Push(0)};
-  TEST_ASSERT_TRUE(frame.has_value());
+  TEST_ASSERT_TRUE(frame && frame->payload.size() == length);
   const auto decoded{controller::DecodeCuePayload(frame->payload, entries)};
-  TEST_ASSERT_EQUAL_UINT32(64, decoded.size());
+  TEST_ASSERT_EQUAL_UINT32(payload[0], decoded.size());
   for (std::size_t i{}; i < decoded.size(); ++i) {
-    TEST_ASSERT_TRUE(decoded[i].address.back() == i && decoded[i].update == update);
+    TEST_ASSERT_TRUE(decoded[i].address.back() == i);
   }
+}
+
+void TestMaximumCueThroughUsb() {
+  std::size_t offset{1};
+  payload[0] = 64;
+  for (std::uint8_t i{}; i < 64; ++i) {
+    AppendEntry(offset, i, updates::kOff);
+  }
+  TEST_ASSERT_EQUAL_UINT32(1 + 64 * (6 + 31), offset);
+  CheckCueThroughUsb(offset);
+  for (const auto& entry : std::span{entries}.first(64)) {
+    TEST_ASSERT_TRUE(entry.update == updates::kOff);
+  }
+
+  // Enough bytes and storage for 65 entries. Only the count is invalid.
+  payload[0] = 65;
+  AppendEntry(offset, 64, updates::kOff);
+  TEST_ASSERT_TRUE(offset < kMaxPayload);
+  TEST_ASSERT_TRUE(controller::DecodeCuePayload(
+    std::span{payload}.first(offset), entries
+  ).empty());
+}
+
+void TestCueAtUsbByteLimit() {
+  // 51 full FromTo entries leave 66 bytes for the final entry.
+  std::size_t offset{1};
+  payload[0] = 52;
+  for (std::uint8_t i{}; i < 51; ++i) {
+    AppendEntry(offset, i, updates::kFade);
+  }
+  TEST_ASSERT_EQUAL_UINT32(1 + 51 * (6 + 73), offset);
+
+  light::Update tail;
+  const auto timeline = control::MakeTimeline({
+    {.start = 1, .duration = 1, .from = 0, .to = 1},
+    {.start = 2, .duration = 1, .from = 1, .to = 2},
+    {.start = 3, .duration = 1, .from = 2, .to = 3},
+    {.start = 4, .duration = 1, .from = 3, .to = 4},
+  });
+  TEST_ASSERT_TRUE(tail.Assign(light::Parameter::Red, timeline));
+  TEST_ASSERT_TRUE(tail.Assign(light::Parameter::Green, control::Hold{}));
+  const auto last{offset};
+  AppendEntry(offset, 51, tail);
+  TEST_ASSERT_EQUAL_UINT32(4096, offset);
+  CheckCueThroughUsb(offset);
+  TEST_ASSERT_TRUE(entries[50].update == updates::kFade);
+  TEST_ASSERT_TRUE(entries[51].update == tail);
+
+  // One extra Hold adds a single byte. The output buffer still fits.
+  TEST_ASSERT_TRUE(tail.Assign(light::Parameter::Blue, control::Hold{}));
+  offset = last;
+  AppendEntry(offset, 51, tail);
+  TEST_ASSERT_EQUAL_UINT32(4097, offset);
+  TEST_ASSERT_TRUE(controller::DecodeCuePayload(payload, entries).size() == 52);
+  wire.fill(0xAA);
+  TEST_ASSERT_EQUAL_UINT32(0, Encode(wire, {11, 42, payload}));
+  TEST_ASSERT_TRUE(std::ranges::all_of(wire, [](auto b) { return b == 0xAA; }));
 }
 
 void TestEncoderBounds() {
@@ -159,14 +231,17 @@ void TestTraceSnapshot() {
   using namespace std::chrono_literals;
   TEST_ASSERT_TRUE(trace.Handle(kStart, payload) == 0);
   const auto t{timing::Now()};
-  const auto packet{protocol::EncodeHeader({0x1234, 0, protocol::CommandId::Prepare})};
+  constexpr protocol::Header header{0x1234, 0, protocol::CommandId::Prepare};
+  const auto packet{header.Encode()};
   trace.Record(Operation::Send, Result::Failed, kPeer,
                {t, t + 10us, t + 38000us, t + 38500us, t + 37900us}, packet);
   TEST_ASSERT_FALSE(trace.Handle(kFirst, payload));
   TEST_ASSERT_TRUE(trace.Handle(kStop, payload) == 5);
   TEST_ASSERT_EQUAL_UINT32(1, payload[0]);
   TEST_ASSERT_TRUE(trace.Handle(kFirst, payload) == TxTrace::kRecordSize);
-  constexpr std::array<std::uint8_t, 11> prefix{2, 2, 0x22, 0x34, 0x12, 2, 1, 2, 3, 4, 5};
+  constexpr std::array<std::uint8_t, 11> prefix{
+    2, 2, 0x20, 0x34, 0x12, 2, 1, 2, 3, 4, 5
+  };
   TEST_ASSERT_EQUAL_HEX8_ARRAY(prefix.data(), payload.data(), prefix.size());
   TEST_ASSERT_EQUAL_UINT32(10, protocol::ReadUint32LE(payload, 15));
   TEST_ASSERT_EQUAL_UINT32(37900, protocol::ReadUint32LE(payload, 19));
@@ -229,6 +304,7 @@ int RunSerialTests() {
   RUN_TEST(TestTraceBoundsAndReset);
   RUN_TEST(TestCuePayloadRequiresExactCountAndLength);
   RUN_TEST(TestMaximumCueThroughUsb);
+  RUN_TEST(TestCueAtUsbByteLimit);
   return UNITY_END();
 }
 

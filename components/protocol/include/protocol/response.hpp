@@ -6,14 +6,15 @@
 
 namespace protocol {
 
-[[nodiscard]] constexpr Header
+[[nodiscard]] constexpr Header::Bytes
 EncodeResponse(PacketId request_id, CommandId status) noexcept {
   assert(IsResponse(status));
-  return EncodeHeader({
+
+  return Header{
     .packet_id = request_id,
     .group_id = kNoGroup,
     .command_id = status,
-  });
+  }.Encode();
 }
 
 }  // namespace protocol

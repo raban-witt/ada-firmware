@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -12,10 +11,10 @@ namespace protocol {
 
 struct Ping {
   static constexpr auto kCommandId{CommandId::Ping};
-  static constexpr std::size_t kMaxPayloadLength{0};
-  using Payload = std::array<std::uint8_t, kMaxPayloadLength>;
 
-  [[nodiscard]] constexpr std::size_t Encode(
+  constexpr bool operator==(const Ping&) const = default;
+
+  [[nodiscard]] constexpr std::optional<std::size_t> Encode(
     std::span<std::uint8_t>
   ) const noexcept {
     return 0;
@@ -27,10 +26,9 @@ struct Ping {
     if (!bytes.empty()) {
       return std::nullopt;
     }
+
     return Ping{};
   }
-
-  constexpr bool operator==(const Ping&) const = default;
 };
 
 }  // namespace protocol

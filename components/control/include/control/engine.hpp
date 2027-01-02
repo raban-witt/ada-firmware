@@ -4,7 +4,6 @@
 #include <array>
 #include <ranges>
 
-#include "animation/easing.hpp"
 #include "animation/easing_cache.hpp"
 #include "animation/timing.hpp"
 #include "control/bitmask.hpp"
@@ -18,57 +17,17 @@ namespace control {
 
 template <Profile P>
 class Engine {
-  using Parameter = typename P::Parameter;
   using State = typename P::State;
 
  public:
   constexpr Engine() noexcept {
     // Defaults apply even to parameters that do not accept Set commands.
     const State defaults{};
+
     for (auto&& [parameter, descriptor] :
          std::views::zip(parameters_, P::kParameters)) {
       parameter.Reset(defaults.*descriptor.member);
     }
-  }
-
-  constexpr bool Set(Parameter mask, const State& state) noexcept {
-    Update<P> update{};
-    if (!update.Set(mask, state)) {
-      return false;
-    }
-    Apply(update, 0);
-    return true;
-  }
-
-  constexpr bool To(
-    Parameter mask,
-    const State& to,
-    animation::Duration duration,
-    animation::Easing easing,
-    animation::Timestamp now
-  ) noexcept {
-    Update<P> update{};
-    if (!update.To(mask, to, duration, easing)) {
-      return false;
-    }
-    Apply(update, now);
-    return true;
-  }
-
-  constexpr bool FromTo(
-    Parameter mask,
-    const State& from,
-    const State& to,
-    animation::Duration duration,
-    animation::Easing easing,
-    animation::Timestamp now
-  ) noexcept {
-    Update<P> update{};
-    if (!update.FromTo(mask, from, to, duration, easing)) {
-      return false;
-    }
-    Apply(update, now);
-    return true;
   }
 
   constexpr void
@@ -94,7 +53,7 @@ class Engine {
     }
 
     for (auto& parameter : parameters_) {
-      parameter.OnSignal(id, now);
+      parameter.OnFirstSignal(id, now);
     }
   }
 
@@ -115,8 +74,8 @@ class Engine {
   [[nodiscard]] constexpr bool IsAnimating(
     animation::Timestamp now
   ) const noexcept {
-    return std::ranges::any_of(parameters_, [now](const auto& parameter) {
-      return parameter.IsAnimating(now);
+    return std::ranges::any_of(parameters_, [&](const auto& parameter) {
+      return parameter.IsAnimating(now, signals_);
     });
   }
 

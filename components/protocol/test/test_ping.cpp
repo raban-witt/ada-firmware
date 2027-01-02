@@ -3,7 +3,7 @@
 
 #include <unity.h>
 
-#include "protocol/get.hpp"
+#include "protocol/ping.hpp"
 #include "tests.hpp"
 
 namespace tests {

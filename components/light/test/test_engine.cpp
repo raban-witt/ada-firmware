@@ -2,10 +2,12 @@
 
 #include "animation/easing.hpp"
 #include "animation/timing.hpp"
+#include "control/instruction.hpp"
 #include "light/engine.hpp"
 #include "light/parameter.hpp"
 #include "light/state.hpp"
 #include "light/update.hpp"
+#include "light_fixture.hpp"
 #include "tests.hpp"
 
 namespace tests {
@@ -52,11 +54,19 @@ void TestInitialState() {
 
 void TestSetAllStopsFades() {
   Engine engine;
-  engine.FromTo(Parameter::All, kFrom, kTo, kSecond, Easing::Linear, kStart);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::All,
+    kTo,
+    kSecond,
+    Easing::Linear,
+    kFrom
+  );
 
   TEST_ASSERT_TRUE(engine.IsAnimating(kStart));
 
-  engine.Set(Parameter::All, kFrom);
+  ApplyChannels(engine, kStart, Parameter::All, kFrom);
 
   TEST_ASSERT_FALSE(engine.IsAnimating(kStart));
   TEST_ASSERT_TRUE(engine.StateAt(kStart) == kFrom);
@@ -67,8 +77,8 @@ void TestSetAllValidMasks() {
   Engine engine;
 
   for (int bits{1}; bits <= 0x3F; ++bits) {
-    engine.Set(Parameter::All, kFrom);
-    engine.Set(static_cast<Parameter>(bits), kTo);
+    ApplyChannels(engine, kStart, Parameter::All, kFrom);
+    ApplyChannels(engine, kStart, static_cast<Parameter>(bits), kTo);
 
     const auto state{engine.StateAt(kStart)};
 
@@ -100,8 +110,8 @@ void TestSetAllValidMasks() {
 
 void TestToAllParameters() {
   Engine engine;
-  engine.Set(Parameter::All, kFrom);
-  engine.To(Parameter::All, kTo, kSecond, Easing::QuadIn, kStart);
+  ApplyChannels(engine, kStart, Parameter::All, kFrom);
+  ApplyChannels(engine, kStart, Parameter::All, kTo, kSecond, Easing::QuadIn);
 
   constexpr State midpoint{
     .red = 20000,
@@ -123,8 +133,16 @@ void TestToAllParameters() {
 
 void TestFromToPreservesUnmaskedParameters() {
   Engine engine;
-  engine.Set(Parameter::All, kTo);
-  engine.FromTo(Parameter::Rgb, kFrom, kTo, kSecond, Easing::Linear, kStart);
+  ApplyChannels(engine, 0, Parameter::All, kTo);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::Rgb,
+    kTo,
+    kSecond,
+    Easing::Linear,
+    kFrom
+  );
 
   auto expected{kTo};
   expected.red = kFrom.red;
@@ -143,9 +161,16 @@ void TestFromToPreservesUnmaskedParameters() {
 
 void TestIndependentFades() {
   Engine engine;
-  engine.Set(Parameter::All, kFrom);
-  engine.To(Parameter::Red, kTo, 2 * kSecond, Easing::Linear, kStart);
-  engine.To(Parameter::Green, kTo, kSecond, Easing::QuadIn, kStart);
+  ApplyChannels(engine, kStart, Parameter::All, kFrom);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::Red,
+    kTo,
+    2 * kSecond,
+    Easing::Linear
+  );
+  ApplyChannels(engine, kStart, Parameter::Green, kTo, kSecond, Easing::QuadIn);
 
   const auto midpoint{engine.StateAt(kStart + kSecond / 2)};
 
@@ -167,13 +192,21 @@ void TestIndependentFades() {
 
 void TestPartialSetInterruptsFade() {
   Engine engine;
-  engine.FromTo(Parameter::Rgb, kFrom, kTo, kSecond, Easing::Linear, kStart);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::Rgb,
+    kTo,
+    kSecond,
+    Easing::Linear,
+    kFrom
+  );
 
   const auto now{kStart + kSecond / 2};
 
   TEST_ASSERT_EQUAL_UINT16(30000, engine.StateAt(now).red);
 
-  engine.Set(Parameter::Red, State{.red = 1234});
+  ApplyChannels(engine, now, Parameter::Red, State{.red = 1234});
 
   TEST_ASSERT_EQUAL_UINT16(1234, engine.StateAt(now).red);
   TEST_ASSERT_TRUE(engine.IsAnimating(now));
@@ -188,11 +221,19 @@ void TestPartialSetInterruptsFade() {
 
 void TestToContinuesFromCurrentValue() {
   Engine engine;
-  engine.FromTo(Parameter::Red, kFrom, kTo, kSecond, Easing::QuadIn, kStart);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::Red,
+    kTo,
+    kSecond,
+    Easing::QuadIn,
+    kFrom
+  );
 
   const auto now{kStart + kSecond / 2};
 
-  engine.To(Parameter::Red, kFrom, kSecond, Easing::Linear, now);
+  ApplyChannels(engine, now, Parameter::Red, kFrom, kSecond, Easing::Linear);
 
   TEST_ASSERT_EQUAL_UINT16(20000, engine.StateAt(now).red);
   TEST_ASSERT_EQUAL_UINT16(15000, engine.StateAt(now + kSecond / 2).red);
@@ -201,13 +242,29 @@ void TestToContinuesFromCurrentValue() {
 
 void TestFromToReplacesCurrentValue() {
   Engine engine;
-  engine.FromTo(Parameter::Red, kFrom, kTo, kSecond, Easing::QuadIn, kStart);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::Red,
+    kTo,
+    kSecond,
+    Easing::QuadIn,
+    kFrom
+  );
 
   const auto now{kStart + kSecond / 2};
 
   TEST_ASSERT_EQUAL_UINT16(20000, engine.StateAt(now).red);
 
-  engine.FromTo(Parameter::Red, kTo, kFrom, kSecond, Easing::Linear, now);
+  ApplyChannels(
+    engine,
+    now,
+    Parameter::Red,
+    kFrom,
+    kSecond,
+    Easing::Linear,
+    kTo
+  );
 
   TEST_ASSERT_EQUAL_UINT16(50000, engine.StateAt(now).red);
   TEST_ASSERT_EQUAL_UINT16(30000, engine.StateAt(now + kSecond / 2).red);
@@ -216,11 +273,19 @@ void TestFromToReplacesCurrentValue() {
 
 void TestZeroDurationTo() {
   Engine engine;
-  engine.FromTo(Parameter::Red, kFrom, kTo, kSecond, Easing::Linear, kStart);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::Red,
+    kTo,
+    kSecond,
+    Easing::Linear,
+    kFrom
+  );
 
   const auto now{kStart + kSecond / 2};
 
-  engine.To(Parameter::Red, kFrom, 0, Easing::QuadIn, now);
+  ApplyChannels(engine, now, Parameter::Red, kFrom, 0, Easing::QuadIn);
 
   TEST_ASSERT_EQUAL_UINT16(kFrom.red, engine.StateAt(now).red);
   TEST_ASSERT_FALSE(engine.IsAnimating(now));
@@ -228,7 +293,15 @@ void TestZeroDurationTo() {
 
 void TestZeroDurationFromTo() {
   Engine engine;
-  engine.FromTo(Parameter::All, kFrom, kTo, 0, Easing::ElasticOut, kStart);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::All,
+    kTo,
+    0,
+    Easing::ElasticOut,
+    kFrom
+  );
 
   TEST_ASSERT_TRUE(engine.StateAt(kStart) == kTo);
   TEST_ASSERT_FALSE(engine.IsAnimating(kStart));
@@ -236,13 +309,27 @@ void TestZeroDurationFromTo() {
 
 void TestStaggeredTemperatureAndBrightness() {
   Engine engine;
-  engine.Set(Parameter::All, kFrom);
+  ApplyChannels(engine, kStart, Parameter::All, kFrom);
 
-  engine.To(Parameter::Temperature, kTo, 2 * kSecond, Easing::Linear, kStart);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::Temperature,
+    kTo,
+    2 * kSecond,
+    Easing::Linear
+  );
 
   const auto now{kStart + kSecond};
 
-  engine.To(Parameter::Brightness, kTo, 2 * kSecond, Easing::Linear, now);
+  ApplyChannels(
+    engine,
+    now,
+    Parameter::Brightness,
+    kTo,
+    2 * kSecond,
+    Easing::Linear
+  );
 
   auto expected{kFrom};
   expected.temperature = 6000;
@@ -259,9 +346,16 @@ void TestStaggeredTemperatureAndBrightness() {
 
 void TestSameTimestampCommands() {
   Engine engine;
-  engine.Set(Parameter::All, kFrom);
-  engine.To(Parameter::Rgb, kTo, kSecond, Easing::Linear, kStart);
-  engine.To(Parameter::Red, State{}, kSecond, Easing::Linear, kStart);
+  ApplyChannels(engine, kStart, Parameter::All, kFrom);
+  ApplyChannels(engine, kStart, Parameter::Rgb, kTo, kSecond, Easing::Linear);
+  ApplyChannels(
+    engine,
+    kStart,
+    Parameter::Red,
+    State{},
+    kSecond,
+    Easing::Linear
+  );
 
   const auto midpoint{engine.StateAt(kStart + kSecond / 2)};
 
@@ -273,10 +367,10 @@ void TestSameTimestampCommands() {
 void TestFrameTimerTracksAnyRunningTransition() {
   Engine engine;
   TEST_ASSERT_FALSE(engine.IsAnimating(0));
-  engine.To(Parameter::All, kTo, 100, Easing::Linear, 0);
+  ApplyChannels(engine, 0, Parameter::All, kTo, 100, Easing::Linear);
   TEST_ASSERT_TRUE(engine.IsAnimating(0));
   TEST_ASSERT_TRUE(engine.IsAnimating(99));
-  engine.To(Parameter::Red, {}, 100, Easing::Linear, 99);
+  ApplyChannels(engine, 99, Parameter::Red, {}, 100, Easing::Linear);
   TEST_ASSERT_TRUE(engine.IsAnimating(100));
   TEST_ASSERT_FALSE(engine.IsAnimating(199));
 }
@@ -284,7 +378,13 @@ void TestFrameTimerTracksAnyRunningTransition() {
 void TestFirstSignalActivatesAllWaitingParameters() {
   Engine engine;
   light::Update update;
-  update.Live(Parameter::All, {.signal_id = 0, .input_max = 100, .to = 8000}, 200);
+  TEST_ASSERT_TRUE(update.Assign(
+    Parameter::All,
+    control::LiveTransition{
+      .mapping = {.signal_id = 0, .input_max = 100, .to = 8000},
+      .duration = 200,
+    }
+  ));
   engine.Apply(update, 100);
   TEST_ASSERT_FALSE(engine.IsAnimating(100));
   engine.SetSignal(1, 100, 125);
@@ -305,18 +405,23 @@ void TestColorCuePreservesLiveBrightnessUntilHold() {
   Engine engine;
   engine.SetSignal(7, 25, 0);
   light::Update live;
-  live.Live(Parameter::Brightness, {.signal_id = 7, .input_max = 100, .to = 8000});
+  TEST_ASSERT_TRUE(live.Assign(
+    Parameter::Brightness,
+    control::LiveTransition{
+      .mapping = {.signal_id = 7, .input_max = 100, .to = 8000},
+    }
+  ));
   engine.Apply(live, 10);
   TEST_ASSERT_EQUAL_UINT16(2000, engine.StateAt(10).brightness);
   TEST_ASSERT_FALSE(engine.IsAnimating(10));
 
-  engine.To(Parameter::Red, {.red = 8000}, 100, Easing::Linear, 20);
+  ApplyChannels(engine, 20, Parameter::Red, {.red = 8000}, 100, Easing::Linear);
   engine.SetSignal(7, 75, 70);
   TEST_ASSERT_EQUAL_UINT16(6000, engine.StateAt(70).brightness);
   TEST_ASSERT_EQUAL_UINT16(4000, engine.StateAt(70).red);
 
   light::Update hold;
-  hold.Hold(Parameter::Brightness);
+  TEST_ASSERT_TRUE(hold.Assign(Parameter::Brightness, control::Hold{}));
   engine.Apply(hold, 70);
   engine.SetSignal(7, 0, 80);
   TEST_ASSERT_TRUE(engine.IsAnimating(80));
@@ -328,11 +433,22 @@ void TestColorCuePreservesLiveBrightnessUntilHold() {
 void TestMixedUpdateUsesIndependentMappingsForOneSignal() {
   Engine engine;
   light::Update update;
-  update.Live(Parameter::Red, {.signal_id = 3, .input_max = 100, .to = 8000});
-  update.Live(Parameter::Blue, {
-    .signal_id = 3, .input_max = 100, .from = 8000, .to = 0, .easing = Easing::QuadIn
-  });
-  update.Set(Parameter::Green, {.green = 42});
+  TEST_ASSERT_TRUE(update.Assign(
+    Parameter::Red,
+    control::LiveTransition{
+      .mapping = {.signal_id = 3, .input_max = 100, .to = 8000},
+    }
+  ));
+  TEST_ASSERT_TRUE(update.Assign(
+    Parameter::Blue,
+    control::LiveTransition{
+      .mapping = {
+        .signal_id = 3, .input_max = 100, .from = 8000, .to = 0,
+        .easing = Easing::QuadIn,
+      },
+    }
+  ));
+  AssignChannels(update, Parameter::Green, {.green = 42});
   engine.Apply(update, 0);
   engine.SetSignal(3, 50, 1);
   const auto state{engine.StateAt(1)};

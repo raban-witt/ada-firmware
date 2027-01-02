@@ -11,7 +11,7 @@
 #include <freertos/task.h>
 #include <sdkconfig.h>
 
-#include "animation/fade.hpp"
+#include "animation/timing.hpp"
 #include "board.hpp"
 #include "light/engine.hpp"
 #include "queue.hpp"

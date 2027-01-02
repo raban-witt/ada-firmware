@@ -14,16 +14,21 @@ enum class PrepareResult {
   Conflict
 };
 
-enum class GoError { Unknown, Consumed, OutputFull };
+enum class GoError {
+  Unknown,
+  Consumed,
+  OutputFull
+};
 
 class CueSlot {
  public:
   [[nodiscard]] constexpr PrepareResult
   Prepare(protocol::CueKey key, const light::Update& update) noexcept {
-    if (!protocol::IsValid(key) || !light::IsValidMask(update.mask()) ||
+    if (!key.IsValid() || !light::IsValidMask(update.mask()) ||
         key < last_accepted_key_) {
       return PrepareResult::Conflict;
     }
+
     if (key == last_accepted_key_) {
       return prepared_update_ == update ? PrepareResult::Duplicate
                                         : PrepareResult::Conflict;
@@ -34,11 +39,13 @@ class CueSlot {
     return PrepareResult::Stored;
   }
 
-  [[nodiscard]] constexpr std::expected<const light::Update*, GoError>
-  Find(protocol::CueKey key) const noexcept {
-    if (!protocol::IsValid(key) || key != last_accepted_key_) {
+  [[nodiscard]] constexpr std::expected<const light::Update*, GoError> Find(
+    protocol::CueKey key
+  ) const noexcept {
+    if (!key.IsValid() || key != last_accepted_key_) {
       return std::unexpected{GoError::Unknown};
     }
+
     if (!prepared_update_) {
       return std::unexpected{GoError::Consumed};
     }
