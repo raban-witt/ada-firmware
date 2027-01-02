@@ -6,12 +6,10 @@
 #include <utility>
 #include <variant>
 
-#include "animation/easing.hpp"
 #include "control/bitmask.hpp"
 #include "control/instruction.hpp"
 #include "control/operation.hpp"
 #include "control/profile.hpp"
-#include "control/timeline.hpp"
 
 namespace control {
 
@@ -30,7 +28,7 @@ class Update {
   [[nodiscard]] constexpr bool
   Assign(Parameter mask, Instruction instruction) noexcept {
     const auto operations =
-      std::visit([](auto& value) { return Normalize(value); }, instruction);
+      std::visit([](auto& value) { return value.Normalize(); }, instruction);
 
     if (!Supports(mask, operations)) {
       return false;
@@ -93,41 +91,11 @@ class Update {
 
   [[nodiscard]] static constexpr bool
   Supports(Parameter mask, Operation operations) noexcept {
-    return mask != Parameter::None && IsValidMask(operations) &&
-           Contains(kSupportedParameters[std::to_underlying(operations)], mask);
-  }
+    const auto index{std::to_underlying(operations)};
+    assert(index < kSupportedParameters.size());
 
-  static constexpr Operation Normalize(Timeline& timeline) noexcept {
-    if (!timeline.IsValid()) {
-      return Operation::None;
-    }
-
-    for (std::size_t i{}; i < timeline.count; ++i) {
-      auto& action = timeline.actions[i];
-
-      if (action.duration == 0) {
-        action.from.reset();
-        action.easing = animation::Easing::Linear;
-      }
-    }
-
-    return timeline.RequiredOperations();
-  }
-
-  static constexpr Operation Normalize(LiveTransition& transition) noexcept {
-    if (!transition.IsValid()) {
-      return Operation::None;
-    }
-
-    if (transition.duration == 0) {
-      transition.easing = animation::Easing::Linear;
-    }
-
-    return Operation::Live;
-  }
-
-  static constexpr Operation Normalize(Hold&) noexcept {
-    return Operation::Hold;
+    return mask != Parameter::None &&
+           Contains(kSupportedParameters[index], mask);
   }
 
   Parameter mask_{Parameter::None};

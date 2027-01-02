@@ -24,6 +24,15 @@ struct Action {
   std::uint16_t to{};
   animation::Easing easing{animation::Easing::Linear};
 
+  [[nodiscard]] constexpr bool IsValidAfter(
+    animation::Duration previous_end
+  ) const noexcept {
+    constexpr auto max{std::numeric_limits<animation::Duration>::max()};
+
+    return animation::IsValidEasing(easing) && start >= previous_end &&
+           duration <= max - start;
+  }
+
   [[nodiscard]] constexpr Operation RequiredOperation() const noexcept {
     return duration == 0 ? Operation::Set : Operation::Fade;
   }
@@ -61,45 +70,36 @@ struct Timeline {
     return last.start + last.duration;
   }
 
-  [[nodiscard]] constexpr bool IsValid() const noexcept {
+  // Returns the required operations, or None on invalid input.
+  // On failure, discard the partially normalized timeline.
+  [[nodiscard]] constexpr Operation Normalize() noexcept {
     if (count == 0 || count > actions.size()) {
-      return false;
+      return Operation::None;
     }
 
-    constexpr auto max = std::numeric_limits<animation::Duration>::max();
-
+    constexpr auto max_duration{
+      std::numeric_limits<animation::Duration>::max()
+    };
+    Operation operations{Operation::None};
     animation::Duration previous_end{};
 
     for (std::size_t i{}; i < count; ++i) {
-      const auto& action = actions[i];
+      auto& action{actions[i]};
 
-      if (!animation::IsValidEasing(action.easing)) {
-        return false;
+      if (!animation::IsValidEasing(action.easing) ||
+          action.start < previous_end ||
+          action.duration > max_duration - action.start) {
+        return Operation::None;
       }
 
-      if (action.start < previous_end) {
-        return false;
+      if (action.duration == 0) {
+        action.from.reset();
+        action.easing = animation::Easing::Linear;
       }
 
-      if (action.duration > max - action.start) {
-        return false;
-      }
-
+      operations = operations | action.RequiredOperation();
       previous_end = action.start + action.duration;
     }
-
-    return true;
-  }
-
-  [[nodiscard]] constexpr Operation RequiredOperations() const noexcept {
-    assert(IsValid());
-
-    Operation operations{Operation::None};
-
-    for (std::size_t i{}; i < count; ++i) {
-      operations = operations | actions[i].RequiredOperation();
-    }
-
     return operations;
   }
 

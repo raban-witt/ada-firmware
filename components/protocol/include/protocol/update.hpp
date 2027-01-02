@@ -163,10 +163,10 @@ class UpdateCodec {
 
     if (action.duration != 0) {
       flags = flags | ActionFlags::HasDuration;
-    }
 
-    if (action.from) {
-      flags = flags | ActionFlags::HasFrom;
+      if (action.from) {
+        flags = flags | ActionFlags::HasFrom;
+      }
     }
 
     return flags;
@@ -230,7 +230,8 @@ class UpdateCodec {
     const control::Action& action
   ) noexcept {
     const auto flags{Flags(action)};
-    assert(bytes.size() >= ActionLength(flags));
+    [[maybe_unused]] const auto length{ActionLength(flags)};
+    assert(bytes.size() >= length);
 
     std::size_t offset{};
     bytes[offset++] = std::to_underlying(flags);
@@ -254,7 +255,7 @@ class UpdateCodec {
     WriteUint16LE(bytes, offset, action.to);
     offset += 2;
 
-    assert(offset == ActionLength(flags));
+    assert(offset == length);
     return offset;
   }
 
@@ -263,7 +264,7 @@ class UpdateCodec {
     std::size_t index,
     const control::Timeline& timeline
   ) noexcept {
-    assert(bytes.size() >= InstructionLength(timeline));
+    assert(bytes.size() >= 2);
 
     std::size_t offset{};
     bytes[offset++] = Descriptor(index, Operation::Timeline);
@@ -273,7 +274,6 @@ class UpdateCodec {
       offset += EncodeAction(bytes.subspan(offset), timeline.actions[i]);
     }
 
-    assert(offset == InstructionLength(timeline));
     return offset;
   }
 
@@ -310,19 +310,6 @@ class UpdateCodec {
     return LiveLayout::kLength;
   }
 
-  [[nodiscard]] static constexpr bool IsValidFlags(ActionFlags flags) noexcept {
-    if (!control::Contains(ActionFlags::All, flags)) {
-      return false;
-    }
-
-    if (control::Contains(flags, ActionFlags::HasFrom) &&
-        !control::Contains(flags, ActionFlags::HasDuration)) {
-      return false;
-    }
-
-    return true;
-  }
-
   [[nodiscard]] static constexpr bool
   DecodeAction(Input& bytes, control::Action& action) noexcept {
     if (bytes.empty()) {
@@ -330,10 +317,6 @@ class UpdateCodec {
     }
 
     const auto flags{static_cast<ActionFlags>(bytes.front())};
-
-    if (!IsValidFlags(flags)) {
-      return false;
-    }
 
     const auto length{ActionLength(flags)};
 

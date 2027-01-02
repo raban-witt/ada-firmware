@@ -53,11 +53,9 @@ void OnReceive(
     return;
   }
 
-  const auto header{
-    protocol::Header::Decode(
-      protocol::Header::View{data, protocol::Header::kLength}
-    )
-  };
+  const auto header{protocol::Header::Decode(
+    protocol::Header::View{data, protocol::Header::kLength}
+  )};
 
   if (!header || !protocol::IsResponse(header->command_id)) {
     return;
@@ -157,9 +155,8 @@ void EspNow::WaitForReplies() {
 
 std::expected<void, SendError>
 EspNow::Send(const espnow::MacAddress& address, espnow::PayloadView data) {
-  if (data.empty() || data.size() > espnow::kMaxPayloadSize) {
-    return std::unexpected{SendError::Invalid};
-  }
+  assert(!data.empty());
+  assert(data.size() <= espnow::kMaxPayloadSize);
 
   using Result = TxTrace::Result;
   const auto start{timing::Now()};

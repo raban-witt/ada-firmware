@@ -31,18 +31,18 @@ constexpr auto kFades = MakeTimeline({kTo, kFromTo});
 static_assert(kFades.count == 2);
 static_assert(kFades.actions[0] == kTo);
 static_assert(kFades.actions[1] == kFromTo);
-static_assert(kFades.IsValid());
-static_assert(kFades.RequiredOperations() == Operation::Fade);
+static_assert([] {
+  auto timeline = kFades;
+  return timeline.Normalize() == Operation::Fade && timeline == kFades;
+}());
 
 constexpr auto kDelayedSet = MakeTimeline({kSet});
-static_assert(kDelayedSet.IsValid());
-static_assert(kDelayedSet.RequiredOperations() == Operation::Set);
+static_assert(Timeline{kDelayedSet}.Normalize() == Operation::Set);
 
 // A zero-duration action may precede a fade at the same timestamp.
 constexpr auto kMixed = MakeTimeline({kSet, kTo, kFromTo});
-static_assert(kMixed.IsValid());
 static_assert(
-  kMixed.RequiredOperations() == (Operation::Set | Operation::Fade)
+  Timeline{kMixed}.Normalize() == (Operation::Set | Operation::Fade)
 );
 
 // The last slot contributes to the mask, even after a gap.
@@ -55,11 +55,14 @@ constexpr auto kFull = MakeTimeline({
   {.start = 10, .to = 0},
 });
 static_assert(kFull.count == control::kMaxActions);
-static_assert(kFull.IsValid());
-static_assert(kFull.RequiredOperations() == (Operation::Set | Operation::Fade));
+static_assert(
+  Timeline{kFull}.Normalize() == (Operation::Set | Operation::Fade)
+);
 
-static_assert(!Timeline{}.IsValid());
-static_assert(!Timeline{.count = control::kMaxActions + 1}.IsValid());
+static_assert(Timeline{}.Normalize() == Operation::None);
+static_assert(
+  Timeline{.count = control::kMaxActions + 1}.Normalize() == Operation::None
+);
 
 // Only active slots participate in validation and permission checks.
 constexpr auto kUnusedSlot = [] {
@@ -67,34 +70,52 @@ constexpr auto kUnusedSlot = [] {
   timeline.actions[2] = Action{.easing = Easing::Count};
   return timeline;
 }();
-static_assert(kUnusedSlot.IsValid());
-static_assert(kUnusedSlot.RequiredOperations() == Operation::Fade);
+static_assert(Timeline{kUnusedSlot}.Normalize() == Operation::Fade);
 
-// A zero-duration FromTo is normalized to Set when assigned to an update.
+// A zero-duration FromTo becomes a Set without changing its target.
 constexpr auto kInstant = MakeTimeline({
   {.from = 10, .to = 20, .easing = Easing::QuadIn},
 });
-static_assert(kInstant.IsValid());
-static_assert(kInstant.RequiredOperations() == Operation::Set);
+static_assert([] {
+  auto timeline = kInstant;
+  return timeline.Normalize() == Operation::Set &&
+         timeline.actions[0] == Action{.to = 20};
+}());
 
 constexpr Action kInvalidFade{.duration = 1, .easing = Easing::Count};
-static_assert(!MakeTimeline({{.to = 1}, kInvalidFade}).IsValid());
-static_assert(!MakeTimeline({{.easing = Easing::Count}}).IsValid());
-static_assert(!MakeTimeline({kSet, {.start = 99}}).IsValid());
-static_assert(!MakeTimeline({kTo, {.start = 299}}).IsValid());
+static_assert(
+  MakeTimeline({{.to = 1}, kInvalidFade}).Normalize() == Operation::None
+);
+static_assert(
+  MakeTimeline({{.easing = Easing::Count}}).Normalize() == Operation::None
+);
+static_assert(
+  MakeTimeline({kSet, {.start = 99}}).Normalize() == Operation::None
+);
+static_assert(
+  MakeTimeline({kTo, {.start = 299}}).Normalize() == Operation::None
+);
 
 // An end time exactly at the limit is representable.
 constexpr auto kMax = std::numeric_limits<Duration>::max();
-static_assert(MakeTimeline({{.start = kMax - 1, .duration = 1}}).IsValid());
-static_assert(MakeTimeline({{.start = kMax}}).IsValid());
-static_assert(!MakeTimeline({{.start = kMax - 1, .duration = 2}}).IsValid());
+static_assert(
+  MakeTimeline({{.start = kMax - 1, .duration = 1}}).Normalize() ==
+    Operation::Fade
+);
+static_assert(MakeTimeline({{.start = kMax}}).Normalize() == Operation::Set);
+static_assert(
+  MakeTimeline({{.start = kMax - 1, .duration = 2}}).Normalize() ==
+    Operation::None
+);
 
 constexpr auto kScheduled = MakeTimeline({
   {.start = 10, .to = 1},
   {.start = 10, .duration = 20, .to = 2},
   {.start = 50, .to = 3},
 });
-static_assert(kScheduled.IsValid());
+static_assert(
+  Timeline{kScheduled}.Normalize() == (Operation::Set | Operation::Fade)
+);
 static_assert(kScheduled.Duration() == 50);
 static_assert(!kScheduled.ActionIndexAt(9));
 static_assert(kScheduled.ActionIndexAt(10) == 1);

@@ -29,7 +29,6 @@ constexpr light::Update Red(std::uint16_t intensity) {
 
 void TestSlotInitiallyEmpty() {
   CueSlot slot;
-  TEST_ASSERT_TRUE(slot.Find({}) == std::unexpected{GoError::Unknown});
   TEST_ASSERT_TRUE(slot.Find(kKey) == std::unexpected{GoError::Unknown});
   TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Stored);
   TEST_ASSERT_TRUE(slot.Find(kKey).has_value());
@@ -70,30 +69,15 @@ void TestNewSessionSupersedesHigherCueNumber() {
   TEST_ASSERT_TRUE(slot.Find(kKey) == std::unexpected{GoError::Unknown});
 }
 
-void TestWrongGoDoesNotConsume() {
-  CueSlot slot;
-  TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Stored);
-  TEST_ASSERT_TRUE(slot.Find(kNext) == std::unexpected{GoError::Unknown});
-  slot.Consume(kNext);
-  TEST_ASSERT_TRUE(slot.Find(kKey).has_value());
-}
-
 void TestConsumptionPreventsRearming() {
   CueSlot slot;
   TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Stored);
   TEST_ASSERT_TRUE(slot.Find(kKey).has_value());
-  slot.Consume(kKey);
+  slot.Consume();
   TEST_ASSERT_TRUE(slot.Find(kKey) == std::unexpected{GoError::Consumed});
   TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Conflict);
   TEST_ASSERT_TRUE(slot.Find(kKey) == std::unexpected{GoError::Consumed});
   TEST_ASSERT_TRUE(slot.Prepare(kNext, Red(1)) == PrepareResult::Stored);
-}
-
-void TestInvalidPrepareDoesNotAdvanceSlot() {
-  CueSlot slot;
-  TEST_ASSERT_TRUE(slot.Prepare(kNext, {}) == PrepareResult::Conflict);
-  TEST_ASSERT_TRUE(slot.Prepare({6, 0}, Red(1)) == PrepareResult::Conflict);
-  TEST_ASSERT_TRUE(slot.Prepare(kKey, Red(1)) == PrepareResult::Stored);
 }
 
 }  // namespace
@@ -106,9 +90,7 @@ int RunCueSlotTests() {
   RUN_TEST(TestConflictPreservesOriginal);
   RUN_TEST(TestNewerCueSupersedesAndRejectsLateRetry);
   RUN_TEST(TestNewSessionSupersedesHigherCueNumber);
-  RUN_TEST(TestWrongGoDoesNotConsume);
   RUN_TEST(TestConsumptionPreventsRearming);
-  RUN_TEST(TestInvalidPrepareDoesNotAdvanceSlot);
 
   return UNITY_END();
 }

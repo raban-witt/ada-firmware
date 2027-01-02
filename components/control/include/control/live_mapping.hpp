@@ -41,7 +41,7 @@ struct LiveMapping {
 
   [[nodiscard]] constexpr std::uint16_t
   ValueAt(SignalValue input, animation::EasingCache& cache) const noexcept {
-    assert(IsValid());
+    assert(input_min < input_max);
     const SignalValue value{std::clamp(input, input_min, input_max)};
     const auto factor{cache.Evaluate(
       value - input_min, input_max - input_min, easing

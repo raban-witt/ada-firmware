@@ -6,7 +6,6 @@
 #include <span>
 
 #include "espnow/types.hpp"
-#include "light/parameter.hpp"
 #include "light/update.hpp"
 #include "protocol/direct.hpp"
 #include "protocol/header.hpp"
@@ -19,14 +18,12 @@ struct Direct {
   light::Update update;
 };
 
-[[nodiscard]] constexpr bool IsValid(
+[[nodiscard]] constexpr bool IsValidTarget(
   const espnow::MacAddress& address,
-  std::uint8_t group_id,
-  const light::Update& update
+  std::uint8_t group_id
 ) noexcept {
-  return light::IsValidMask(update.mask()) &&
-         (address == espnow::kBroadcastMac ||
-          (group_id == protocol::kNoGroup && espnow::IsUnicast(address)));
+  return address == espnow::kBroadcastMac ||
+         (group_id == protocol::kNoGroup && espnow::IsUnicast(address));
 }
 
 [[nodiscard]] constexpr std::optional<Direct> DecodeDirect(
@@ -48,7 +45,7 @@ struct Direct {
     return {};
   }
 
-  if (!IsValid(command.address, command.group_id, command.update)) {
+  if (!IsValidTarget(command.address, command.group_id)) {
     return {};
   }
   return command;

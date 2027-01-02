@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cassert>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -33,9 +34,11 @@ template <Command T>
   const auto payload{bytes.subspan<Header::kLength>()};
   const auto size{command.Encode(payload)};
 
-  if (!size || *size > payload.size()) {
+  if (!size) {
     return std::nullopt;
   }
+
+  assert(*size <= payload.size());
 
   const Header header{
     .packet_id = id,

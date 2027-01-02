@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cassert>
 #include <concepts>
 #include <cstdint>
 #include <optional>
@@ -24,9 +23,7 @@ class ValueSource {
       : source_{value} {}
 
   constexpr explicit ValueSource(const LiveMapping& mapping) noexcept
-      : source_{mapping} {
-    assert(mapping.IsValid());
-  }
+      : source_{mapping} {}
 
   [[nodiscard]] constexpr std::optional<std::uint16_t> ValueAt(
     const SignalLookup auto& lookup,

@@ -1,8 +1,10 @@
 #pragma once
 
+#include <cassert>
 #include <expected>
 #include <optional>
 
+#include "light/parameter.hpp"
 #include "light/update.hpp"
 #include "protocol/cue_key.hpp"
 
@@ -24,11 +26,12 @@ class CueSlot {
  public:
   [[nodiscard]] constexpr PrepareResult
   Prepare(protocol::CueKey key, const light::Update& update) noexcept {
-    if (!key.IsValid() || !light::IsValidMask(update.mask()) ||
-        key < last_accepted_key_) {
+    assert(key.IsValid());
+    assert(update.mask() != light::Parameter::None);
+
+    if (key < last_accepted_key_) {
       return PrepareResult::Conflict;
     }
-
     if (key == last_accepted_key_) {
       return prepared_update_ == update ? PrepareResult::Duplicate
                                         : PrepareResult::Conflict;
@@ -42,7 +45,9 @@ class CueSlot {
   [[nodiscard]] constexpr std::expected<const light::Update*, GoError> Find(
     protocol::CueKey key
   ) const noexcept {
-    if (!key.IsValid() || key != last_accepted_key_) {
+    assert(key.IsValid());
+
+    if (key != last_accepted_key_) {
       return std::unexpected{GoError::Unknown};
     }
 
@@ -54,10 +59,9 @@ class CueSlot {
   }
 
   // Keep the high-water mark so a late retry cannot rearm a consumed cue.
-  constexpr void Consume(protocol::CueKey key) noexcept {
-    if (key == last_accepted_key_) {
-      prepared_update_.reset();
-    }
+  constexpr void Consume() noexcept {
+    assert(prepared_update_.has_value());
+    prepared_update_.reset();
   }
 
  private:
@@ -76,7 +80,7 @@ DispatchGo(CueSlot& slot, protocol::CueKey key, Submit submit) {
   if (!submit(**update)) {
     return std::unexpected{GoError::OutputFull};
   }
-  slot.Consume(key);
+  slot.Consume();
   return {};
 }
 

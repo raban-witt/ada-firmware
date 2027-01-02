@@ -22,6 +22,7 @@ class ParameterState {
     instruction_ = Hold{};
   }
 
+  // The caller supplies a valid instruction normalized by Update::Assign().
   constexpr void Apply(
     const Instruction& instruction,
     animation::Timestamp now,
@@ -130,8 +131,6 @@ class ParameterState {
     const SignalLookup auto& lookup,
     animation::EasingCache& cache
   ) noexcept {
-    assert(timeline.IsValid());
-
     if (timeline.RequiresInitialValue()) {
       initial_ = CurrentSource(now, lookup, cache);
     }
@@ -146,8 +145,6 @@ class ParameterState {
     const SignalLookup auto& lookup,
     animation::EasingCache& cache
   ) noexcept {
-    assert(live.IsValid());
-
     // Capture the current source if fading or waiting for the first signal.
     if (live.duration != 0 || !lookup(live.mapping.signal_id)) {
       initial_ = CurrentSource(now, lookup, cache);

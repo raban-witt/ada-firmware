@@ -29,11 +29,11 @@
 namespace tests {
 namespace {
 
+using controller::Direct;
 using controller::Radio;
 using controller::Reply;
 using controller::SendError;
 using controller::Target;
-using controller::Direct;
 using protocol::CommandId;
 
 constexpr espnow::MacAddress kPeer{2, 2, 3, 4, 5, 6};
@@ -41,9 +41,8 @@ constexpr espnow::MacAddress kOther{2, 2, 3, 4, 5, 7};
 constexpr protocol::CueKey kKey{17, 1};
 constexpr auto kPrepare{[] {
   protocol::Prepare prepare{.key = kKey};
-  if (!prepare.update.Assign(
-        light::Parameter::Red, control::MakeTimeline({{.to = 42}})
-      )) {
+  if (!prepare.update
+         .Assign(light::Parameter::Red, control::MakeTimeline({{.to = 42}}))) {
     return protocol::Prepare{};
   }
   return prepare;
@@ -67,12 +66,22 @@ static_assert(
   protocol::UpdateCodec::EncodedLength(updates::kDirectTooLarge) == 247
 );
 
+static_assert(
+  std::ranges::all_of(
+    controller::detail::kPresets,
+    [](const auto& preset) {
+      return AddressedPrepare::Fits(*controller::PresetFor(preset.note));
+    }
+  ),
+  "MIDI preset exceeds the addressed Prepare payload limit"
+);
+
 void TestAddressedPrepareWireFormat() {
   constexpr AddressedPrepare command{kPeer, kPrepare};
-  constexpr std::array<std::uint8_t, 24> expected{
-    0x34, 0x12, 0, 0x20, 2, 2, 3, 4, 5, 6,
-    17, 0, 0, 0, 1, 0, 0, 0, 1, 0x01, 1, 0, 42, 0
-  };
+  constexpr std::array<std::uint8_t, 24> expected{0x34, 0x12, 0, 0x20, 2,  2,
+                                                  3,    4,    5, 6,    17, 0,
+                                                  0,    0,    1, 0,    0,  0,
+                                                  1,    0x01, 1, 0,    42, 0};
   std::array<std::uint8_t, espnow::kMaxPayloadSize> bytes{};
   const auto size{protocol::EncodePacket(bytes, 0x1234, 0, command)};
   TEST_ASSERT_TRUE(size == expected.size());
@@ -91,8 +100,12 @@ void TestOnlyAddressedReceiverMayReply() {
   TEST_ASSERT_FALSE(AddressedPrepare::DecodeInto(kPeer, decoded));
   TEST_ASSERT_FALSE(AddressedPrepare::IsFor(kBroadcastMac, kPeer, kOther));
   TEST_ASSERT_FALSE(AddressedPrepare::IsFor(kPeer, kPeer, kPeer));
-  TEST_ASSERT_FALSE(AddressedPrepare::IsFor(kBroadcastMac, kBroadcastMac, kPeer));
-  TEST_ASSERT_FALSE(AddressedPrepare::IsFor(kBroadcastMac, std::span{kPeer}.first(5), kPeer));
+  TEST_ASSERT_FALSE(
+    AddressedPrepare::IsFor(kBroadcastMac, kBroadcastMac, kPeer)
+  );
+  TEST_ASSERT_FALSE(
+    AddressedPrepare::IsFor(kBroadcastMac, std::span{kPeer}.first(5), kPeer)
+  );
 }
 
 void TestAddressedPrepareRejectsInvalidTargets() {
@@ -102,7 +115,8 @@ void TestAddressedPrepareRejectsInvalidTargets() {
   const auto size{valid.Encode(bytes)};
   TEST_ASSERT_TRUE(size.has_value());
   constexpr espnow::MacAddress multicast{1, 2, 3, 4, 5, 6};
-  for (const auto& target : {espnow::MacAddress{}, multicast, espnow::kBroadcastMac}) {
+  for (const auto& target :
+       {espnow::MacAddress{}, multicast, espnow::kBroadcastMac}) {
     const AddressedPrepare invalid{target, kPrepare};
     TEST_ASSERT_FALSE(invalid.Encode(bytes).has_value());
     std::ranges::copy(target, bytes.begin());
@@ -194,9 +208,8 @@ struct FakeTransport {
     return true;
   }
 
-  static std::expected<void, SendError> Send(
-    const espnow::MacAddress& address, espnow::PayloadView data
-  ) {
+  static std::expected<void, SendError>
+  Send(const espnow::MacAddress& address, espnow::PayloadView data) {
     ++sends;
     last_size = data.size();
     last_destination = address;
@@ -334,9 +347,15 @@ void TestRadioPacketLimitsAndInvalidCommands() {
 
   TEST_ASSERT_TRUE(Link::Send(kOther, 0, {}) == invalid);
   TEST_ASSERT_TRUE(Link::Send(kOther, 1, kPrepare.update) == invalid);
+
+  constexpr espnow::MacAddress multicast{1, 2, 3, 4, 5, 6};
+
   TEST_ASSERT_TRUE(
-    Link::Send(kOther, 0, updates::kDirectTooLarge) == invalid
+    Link::Send(espnow::MacAddress{}, 0, kPrepare.update) == invalid
   );
+  TEST_ASSERT_TRUE(Link::Send(multicast, 0, kPrepare.update) == invalid);
+
+  TEST_ASSERT_TRUE(Link::Send(kOther, 0, updates::kDirectTooLarge) == invalid);
   TEST_ASSERT_TRUE(
     Link::Send(kOther, {kKey, updates::kPrepareTooLarge}) == invalid
   );
@@ -419,8 +438,8 @@ void TestInvalidPrepareTargetPreservesPeer() {
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
   TEST_ASSERT_TRUE(Link::Send(kPeer, 0, kPrepare.update).has_value());
   constexpr espnow::MacAddress multicast{1, 2, 3, 4, 5, 6};
-  for (const auto& address : {espnow::MacAddress{}, multicast,
-                              espnow::kBroadcastMac}) {
+  for (const auto& address :
+       {espnow::MacAddress{}, multicast, espnow::kBroadcastMac}) {
     TEST_ASSERT_TRUE(
       Link::Send(address, kPrepare) == std::unexpected{SendError::Invalid}
     );
@@ -511,7 +530,11 @@ void TestGoOnlyThirdSendSucceeds() {
   using Transport = FakeTransport<struct ThirdOnly>;
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
-  Transport::go_errors = {SendError::Retryable, SendError::Retryable, std::nullopt};
+  Transport::go_errors = {
+    SendError::Retryable,
+    SendError::Retryable,
+    std::nullopt
+  };
   TEST_ASSERT_TRUE(Link::BroadcastGo(kKey).has_value());
   TEST_ASSERT_EQUAL_UINT32(3, Transport::broadcasts);
 }
@@ -520,7 +543,11 @@ void TestGoOnlyFirstSendSucceeds() {
   using Transport = FakeTransport<struct FirstOnly>;
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
-  Transport::go_errors = {std::nullopt, SendError::Retryable, SendError::Retryable};
+  Transport::go_errors = {
+    std::nullopt,
+    SendError::Retryable,
+    SendError::Retryable
+  };
   TEST_ASSERT_TRUE(Link::BroadcastGo(kKey).has_value());
   TEST_ASSERT_EQUAL_UINT32(3, Transport::broadcasts);
 }
@@ -530,7 +557,9 @@ void TestAllGoSendsFail() {
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
   Transport::go_errors.fill(SendError::Retryable);
-  TEST_ASSERT_TRUE(Link::BroadcastGo(kKey) == std::unexpected{SendError::Retryable});
+  TEST_ASSERT_TRUE(
+    Link::BroadcastGo(kKey) == std::unexpected{SendError::Retryable}
+  );
   TEST_ASSERT_EQUAL_UINT32(3, Transport::broadcasts);
 }
 
@@ -539,7 +568,9 @@ void TestThirdGoFaultOverridesSuccess() {
   using Link = Radio<Transport>;
   TEST_ASSERT_EQUAL_INT(ESP_OK, Link::Init());
   Transport::go_errors[2] = SendError::Fault;
-  TEST_ASSERT_TRUE(Link::BroadcastGo(kKey) == std::unexpected{SendError::Fault});
+  TEST_ASSERT_TRUE(
+    Link::BroadcastGo(kKey) == std::unexpected{SendError::Fault}
+  );
   TEST_ASSERT_EQUAL_UINT32(3, Transport::broadcasts);
 }
 
@@ -547,8 +578,12 @@ using controller::midi::Packet;
 using controller::midi::WaitMode;
 
 // Literal USB-MIDI bytes keep the tests independent of the decoder constants.
-constexpr Packet ExecuteNote(std::uint8_t note) { return {0x09, 0x91, note, 100}; }
-constexpr Packet PrepareNote(std::uint8_t note) { return {0x09, 0x92, note, 100}; }
+constexpr Packet ExecuteNote(std::uint8_t note) {
+  return {0x09, 0x91, note, 100};
+}
+constexpr Packet PrepareNote(std::uint8_t note) {
+  return {0x09, 0x92, note, 100};
+}
 constexpr Packet kQuiet{0x0E, 0xE0, 0, 0};
 constexpr Packet kLoud{0x0E, 0xE0, 127, 127};
 
@@ -594,9 +629,8 @@ struct MidiRadio {
     return Result();
   }
 
-  static controller::SendResult Send(
-    const espnow::MacAddress& address, const protocol::Prepare& command
-  ) {
+  static controller::SendResult
+  Send(const espnow::MacAddress& address, const protocol::Prepare& command) {
     ++prepares;
     target = address;
     prepare = command;
@@ -627,7 +661,9 @@ struct MidiPolicy {
   using Midi = MidiInput;
   using Radio = MidiRadio;
   inline static timing::LocalTime now{};
-  static timing::LocalTime Now() { return now; }
+  static timing::LocalTime Now() {
+    return now;
+  }
 };
 
 using App = controller::Application<MidiPolicy>;
@@ -647,7 +683,11 @@ App& NewApplication(protocol::SessionId session = 17) {
   return app.emplace(session);
 }
 
-void Step(App& app, WaitMode expected, std::initializer_list<Packet> packets = {}) {
+void Step(
+  App& app,
+  WaitMode expected,
+  std::initializer_list<Packet> packets = {}
+) {
   MidiInput::pending = {packets.begin(), packets.size()};
   const auto mode{app.Process()};
   TEST_ASSERT_TRUE(MidiInput::pending.empty());
@@ -657,11 +697,18 @@ void Step(App& app, WaitMode expected, std::initializer_list<Packet> packets = {
 
 void TestMidiIgnoresUnrelatedMessages() {
   auto& app{NewApplication()};
-  Step(app, WaitMode::Blocking, {
-    {0x08, 0x81, 60, 64}, {0x09, 0x91, 60, 0}, {0x09, 0x92, 61, 0},
-    {0x09, 0x90, 60, 100}, {0x0B, 0xB1, 60, 100},
-    ExecuteNote(59), PrepareNote(67), kLoud
-  });
+  Step(
+    app,
+    WaitMode::Blocking,
+    {{0x08, 0x81, 60, 64},
+     {0x09, 0x91, 60, 0},
+     {0x09, 0x92, 61, 0},
+     {0x09, 0x90, 60, 100},
+     {0x0B, 0xB1, 60, 100},
+     ExecuteNote(59),
+     PrepareNote(67),
+     kLoud}
+  );
   TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::directs);
   TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::prepares);
 }
@@ -687,7 +734,11 @@ void TestMidiPresetAndPitchBendTimelines() {
 
 void TestMidiDirectWithoutSession() {
   auto& app{NewApplication(0)};
-  Step(app, WaitMode::Blocking, {PrepareNote(61), ExecuteNote(60), PrepareNote(62)});
+  Step(
+    app,
+    WaitMode::Blocking,
+    {PrepareNote(61), ExecuteNote(60), PrepareNote(62)}
+  );
   TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::prepares);
   TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::go_calls);
   TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
@@ -702,7 +753,9 @@ void TestMidiCoalescesPitchBendIncludingZero() {
   TEST_ASSERT_TRUE(controller::PresetFor(64) == MidiRadio::direct.update);
   Step(app, WaitMode::Blocking, {kQuiet, kLoud, {0x0E, 0xE0, 1, 2}});
   TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::directs);
-  TEST_ASSERT_TRUE(MidiRadio::direct.update == controller::BrightnessUpdate(257));
+  TEST_ASSERT_TRUE(
+    MidiRadio::direct.update == controller::BrightnessUpdate(257)
+  );
   Step(app, WaitMode::Blocking, {kLoud, kQuiet, {0x0E, 0xE1, 127, 127}});
   TEST_ASSERT_TRUE(MidiRadio::direct.update == controller::BrightnessUpdate(0));
   Step(app, WaitMode::Blocking);
@@ -711,7 +764,11 @@ void TestMidiCoalescesPitchBendIncludingZero() {
 
 void TestMidiExecutionDiscardsPendingBrightness() {
   auto& app{NewApplication()};
-  Step(app, WaitMode::Blocking, {ExecuteNote(64), kLoud, ExecuteNote(66), kLoud});
+  Step(
+    app,
+    WaitMode::Blocking,
+    {ExecuteNote(64), kLoud, ExecuteNote(66), kLoud}
+  );
   TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::directs);
   TEST_ASSERT_TRUE(controller::PresetFor(66) == MidiRadio::direct.update);
 }
@@ -722,8 +779,13 @@ void TestMidiPrepareDeduplicatesPendingAndReady() {
   TEST_ASSERT_TRUE(MidiRadio::target == controller::kAthom);
   TEST_ASSERT_TRUE(MidiRadio::prepare.key == kKey);
   TEST_ASSERT_TRUE(controller::PresetFor(61) == MidiRadio::prepare.update);
-  Step(app, WaitMode::OneTick, {PrepareNote(61), ExecuteNote(90), PrepareNote(90)});
-  MidiRadio::reply = Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseOk, {}};
+  Step(
+    app,
+    WaitMode::OneTick,
+    {PrepareNote(61), ExecuteNote(90), PrepareNote(90)}
+  );
+  MidiRadio::reply =
+    Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseOk, {}};
   Step(app, WaitMode::Blocking);
   Step(app, WaitMode::Blocking, {PrepareNote(61)});
   TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::prepares);
@@ -738,9 +800,11 @@ void TestMidiReplacesPendingPrepareAndIgnoresOldAck() {
   TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::prepares);
   TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::prepare.key.cue_id);
   TEST_ASSERT_TRUE(controller::PresetFor(62) == MidiRadio::prepare.update);
-  MidiRadio::reply = Reply{controller::kAthom, first, CommandId::ResponseOk, {}};
+  MidiRadio::reply =
+    Reply{controller::kAthom, first, CommandId::ResponseOk, {}};
   Step(app, WaitMode::OneTick);
-  MidiRadio::reply = Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseOk, {}};
+  MidiRadio::reply =
+    Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseOk, {}};
   Step(app, WaitMode::Blocking);
 }
 
@@ -757,7 +821,8 @@ void TestMidiExecuteCancelsPendingRetry() {
 
 void PrepareReady(App& app, std::uint8_t note) {
   Step(app, WaitMode::NonBlocking, {PrepareNote(note)});
-  MidiRadio::reply = Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseOk, {}};
+  MidiRadio::reply =
+    Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseOk, {}};
   Step(app, WaitMode::Blocking);
 }
 
@@ -786,7 +851,8 @@ void TestMidiQueuedAckAllowsGoForReplacement() {
   TEST_ASSERT_EQUAL_UINT32(2, key.cue_id);
 
   // No intervening Process() call to drain the ACK before Execute().
-  MidiRadio::reply = Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseOk, {}};
+  MidiRadio::reply =
+    Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseOk, {}};
   Step(app, WaitMode::Blocking, {ExecuteNote(62)});
   TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::go_calls);
   TEST_ASSERT_TRUE(MidiRadio::go_key == key);
@@ -824,7 +890,10 @@ void TestMidiUnconfirmedCueUsesDirect() {
   }
   MidiPolicy::now += controller::Preparation::kAckTimeout;
   Step(app, WaitMode::Blocking);
-  TEST_ASSERT_EQUAL_UINT32(controller::Preparation::kMaxAttempts, MidiRadio::prepares);
+  TEST_ASSERT_EQUAL_UINT32(
+    controller::Preparation::kMaxAttempts,
+    MidiRadio::prepares
+  );
   Step(app, WaitMode::Blocking, {ExecuteNote(61)});
   TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::go_calls);
   TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
@@ -834,9 +903,8 @@ void TestMidiUnconfirmedCueUsesDirect() {
 void TestMidiFailedCueUsesDirect() {
   auto& app{NewApplication()};
   Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
-  MidiRadio::reply = Reply{
-    controller::kAthom, MidiRadio::id, CommandId::ResponseConflict, {}
-  };
+  MidiRadio::reply =
+    Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseConflict, {}};
   Step(app, WaitMode::Blocking);
   Step(app, WaitMode::Blocking, {ExecuteNote(61)});
   TEST_ASSERT_EQUAL_UINT32(0, MidiRadio::go_calls);
@@ -850,7 +918,9 @@ void TestMidiGoEnablesAndDisablesMicSync() {
   Step(app, WaitMode::Blocking, {ExecuteNote(64), kLoud});
   TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::go_calls);
   TEST_ASSERT_EQUAL_UINT32(1, MidiRadio::directs);
-  TEST_ASSERT_TRUE(MidiRadio::direct.update == controller::BrightnessUpdate(16383));
+  TEST_ASSERT_TRUE(
+    MidiRadio::direct.update == controller::BrightnessUpdate(16383)
+  );
 
   PrepareReady(app, 66);
   Step(app, WaitMode::Blocking, {kQuiet, ExecuteNote(66), kLoud});
@@ -929,7 +999,8 @@ void TestMidiInvalidPrepareStopsRetries() {
 void TestMidiNegativeAckAllowsNewPrepare() {
   auto& app{NewApplication()};
   Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
-  MidiRadio::reply = Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseConflict, {}};
+  MidiRadio::reply =
+    Reply{controller::kAthom, MidiRadio::id, CommandId::ResponseConflict, {}};
   Step(app, WaitMode::Blocking);
   Step(app, WaitMode::NonBlocking, {PrepareNote(61)});
   TEST_ASSERT_EQUAL_UINT32(2, MidiRadio::prepare.key.cue_id);
@@ -941,7 +1012,9 @@ void TestMidiBrightnessPreservesPrepare() {
   const auto id{MidiRadio::id};
   MidiRadio::next_error = SendError::Retryable;
   Step(app, WaitMode::OneTick, {kLoud});
-  TEST_ASSERT_TRUE(MidiRadio::direct.update == controller::BrightnessUpdate(16383));
+  TEST_ASSERT_TRUE(
+    MidiRadio::direct.update == controller::BrightnessUpdate(16383)
+  );
   MidiRadio::reply = Reply{controller::kAthom, id, CommandId::ResponseOk, {}};
   MidiPolicy::now += controller::Preparation::kAckTimeout;
   Step(app, WaitMode::Blocking, {kQuiet});
@@ -1017,9 +1090,8 @@ void TestPrepareRetryPreservesDirectPeer() {
 }
 
 void TestDirectPayloadValidation() {
-  constexpr std::array<std::uint8_t, 13> kDirect{
-    2, 2, 3, 4, 5, 7, 0, 1, 0x01, 1, 0, 7, 0
-  };
+  constexpr std::array<std::uint8_t, 13>
+    kDirect{2, 2, 3, 4, 5, 7, 0, 1, 0x01, 1, 0, 7, 0};
   const auto decoded{controller::DecodeDirect(kDirect)};
   TEST_ASSERT_TRUE(decoded && decoded->address == kOther);
   const control::Instruction expected{control::MakeTimeline({{.to = 7}})};
@@ -1027,9 +1099,9 @@ void TestDirectPayloadValidation() {
     decoded->update.instruction(light::Parameter::Red) == expected
   );
   for (std::size_t n{}; n < kDirect.size(); ++n) {
-    TEST_ASSERT_FALSE(controller::DecodeDirect(
-      std::span{kDirect}.first(n)
-    ).has_value());
+    TEST_ASSERT_FALSE(
+      controller::DecodeDirect(std::span{kDirect}.first(n)).has_value()
+    );
   }
   std::array<std::uint8_t, kDirect.size() + 1> extra{};
   std::ranges::copy(kDirect, extra.begin());

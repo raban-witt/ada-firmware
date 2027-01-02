@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include "controller/reply.hpp"
 #include "espnow/addressed_prepare.hpp"
 #include "espnow/types.hpp"
+#include "light/parameter.hpp"
 #include "light/update.hpp"
 #include "protocol/cue_key.hpp"
 #include "protocol/direct.hpp"
@@ -84,7 +86,8 @@ class Radio {
     std::uint8_t group_id,
     const light::Update& update
   ) {
-    if (!IsValid(address, group_id, update)) {
+    if (update.mask() == light::Parameter::None ||
+        !IsValidTarget(address, group_id)) {
       return std::unexpected{SendError::Invalid};
     }
 
@@ -233,9 +236,7 @@ class Radio {
   [[nodiscard]] static std::expected<void, SendError> EnsurePeer(
     const espnow::MacAddress& address
   ) {
-    if (!espnow::IsUnicast(address)) {
-      return std::unexpected{SendError::Invalid};
-    }
+    assert(espnow::IsUnicast(address));
 
     if (active_peer_ == address) {
       return {};
